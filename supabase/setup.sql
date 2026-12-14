@@ -19,6 +19,34 @@ create temp table setup_input as
 
 
 -- ---------------------------------------------------------------------
+-- Safety check. On a first install, stop if this project already has
+-- tables or functions with the names used below (they would belong to
+-- another app). When it stops, nothing at all is changed.
+-- ---------------------------------------------------------------------
+do $$
+declare v_taken text;
+begin
+  if to_regclass('private.admin_auth') is null then
+    select string_agg(x, ', ') into v_taken from (
+      select 'table public.' || t as x
+        from unnest(array['signatures','signature_images','content','orgs','settings','history']) as t
+       where to_regclass('public.' || t) is not null
+      union all
+      select distinct 'function ' || n.nspname || '.' || p.proname
+        from pg_proc p join pg_namespace n on n.oid = p.pronamespace
+       where (n.nspname = 'public' and p.proname in ('public_state','submit_signature','admin_overview','admin_save_intro',
+                'admin_save_org','admin_save_settings','admin_delete_field_values','admin_set_comment','admin_report'))
+          or (n.nspname = 'private' and p.proname in ('setting','field_mode','squish','nz_label','nz_date','nz_long_date',
+                'nz_wall','deadline','require_admin','pick_option','record_history','org_counts'))
+    ) found;
+    if v_taken is not null then
+      raise exception 'Stopped, nothing was changed: this project already has % (another app uses these names). Please run this file in a new, empty Supabase project.', v_taken;
+    end if;
+  end if;
+end $$;
+
+
+-- ---------------------------------------------------------------------
 -- Private schema: never exposed through the API
 -- ---------------------------------------------------------------------
 create schema if not exists private;
