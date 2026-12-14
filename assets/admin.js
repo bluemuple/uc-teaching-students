@@ -23,7 +23,8 @@
       network: 'Could not reach Supabase. Check your connection and the URL in assets/config.js.',
       requests_lines: 'Summary: at most 3 lines.', requests_line: 'Summary: each line must be 160 characters or fewer.',
       requests_empty: 'Summary: please enter at least one line.', letter: 'The full letter cannot be empty.',
-      title: 'The title cannot be empty.'
+      title: 'The title cannot be empty.',
+      letter_changed: 'The letter was changed on the shared editing page after you opened this page. Nothing was saved.'
     };
     return map[m] || ('Error: ' + m);
   }
@@ -105,10 +106,31 @@
       }
       return confirmStep.then(function (ok) {
         if (ok !== 'yes') return;
-        return call('admin_save_letter', { p_summary: summary, p_letter: letter, p_bump: choice === 'requests' })
+        var args = { p_summary: summary, p_letter: letter, p_bump: choice === 'requests' };
+        if (typeof o.rev === 'number') args.p_rev = o.rev;   // lets the database refuse if students edited the letter meanwhile
+        return call('admin_save_letter', args)
           .then(function (r) { toast('Saved. The letter is now version ' + r.version + '.'); return reload(); });
       });
-    }).catch(function (e) { toast(errText(e), true); });
+    }).catch(function (e) {
+      if (String(e && e.message) !== 'letter_changed') return toast(errText(e), true);
+      return openModal('The letter changed meanwhile',
+        '<p>Students edited the full letter on the shared editing page after you opened this page, so nothing was saved.</p>' +
+        '<p class="hint">Load the latest letter to continue. Your summary stays as you typed it; changes you made to the full letter in this box are replaced by the latest text.</p>',
+        [{ label: 'Load the latest letter', value: 'load', primary: true }, { label: 'Cancel', value: 'cancel' }]
+      ).then(function (r) {
+        if (r !== 'load') return;
+        var keep = $('#w-summary').value;
+        return reload().then(function () { $('#w-summary').value = keep; previewLetter(); toast('Latest letter loaded. Check it, then save again.'); });
+      });
+    });
+  }
+
+  function saveWiki() {
+    var el = $('input[name=wk]:checked');
+    if (!el) return;
+    call('admin_save_settings', { p: { wiki_mode: el.value } })
+      .then(function () { toast(el.value === 'locked' ? 'The shared editing page is now locked.' : 'The shared editing page is open.'); return reload(); })
+      .catch(function (e) { toast(errText(e), true); });
   }
 
   // ---- fields ----------------------------------------------------------
@@ -176,6 +198,13 @@
     $('#w-letter').value = c.letter || '';
     $('#letter-v').textContent = 'Version ' + o.version + ', updated ' + o.updated_label + ' · ' + plural(o.current, 'current signature') + (o.earlier ? ', ' + o.earlier + ' on earlier versions' : '');
     previewLetter();
+    $$('input[name=wk]').forEach(function (r) { r.checked = r.value === (s.wiki_mode || 'open'); });
+    var wk = OV.wiki;
+    $('#wiki-stats').textContent = wk
+      ? (wk.edits ? plural(wk.edits, 'change') + ' so far, the latest by ' + ((wk.last && wk.last.name) || 'someone') + ' at ' + ((wk.last && wk.last.when) || '') + '.' : 'No changes yet.') + (wk.open ? '' : ' Editing is closed at the moment.')
+      : 'Run the latest supabase/setup.sql to switch it on.';
+    $$('input[name=wk]').forEach(function (r) { r.disabled = !wk; });
+    $('#save-wiki').disabled = !wk;
 
     $('#modes').innerHTML = '<thead><tr><th scope="col">Field</th><th scope="col">Setting</th><th scope="col">Values collected</th></tr></thead><tbody>' +
       FIELD_ROWS.map(function (row) {
@@ -217,6 +246,7 @@
   $('#logout').addEventListener('click', logout);
   $('#save-intro').addEventListener('click', saveIntro);
   $('#save-letter').addEventListener('click', saveLetter);
+  $('#save-wiki').addEventListener('click', saveWiki);
   $('#save-fields').addEventListener('click', saveFields);
   $('#save-comments').addEventListener('click', saveComments);
   $('#f-deadline-clear').addEventListener('click', function () { $('#f-deadline').value = ''; });

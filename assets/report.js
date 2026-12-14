@@ -17,13 +17,22 @@
   var secret = sessionStorage.getItem(KEY) || '';
   $('#login-form').addEventListener('submit', function (e) { e.preventDefault(); secret = $('#secret').value; load(); });
 
-  function load() {
-    $('#msg').textContent = 'Loading…';
+  var current = null, loading = false;
+
+  function load(quiet) {
+    if (loading) return;
+    loading = true;
+    if (quiet !== true) $('#msg').textContent = 'Loading…';
     rpc('admin_report', { p_secret: secret }).then(function (d) {
+      loading = false;
       sessionStorage.setItem(KEY, secret);
       $('#login').hidden = true; $('#msg').textContent = '';
+      current = d;
       render(d);
+      stamp();
     }).catch(function (e) {
+      loading = false;
+      if (quiet === true) return;
       var m = String((e && e.message) || '');
       if (m === 'unauthorised') { sessionStorage.removeItem(KEY); $('#login').hidden = false; $('#msg').textContent = secret ? 'Wrong secret.' : 'Please enter the admin secret.'; }
       else if (m === 'not_configured') $('#msg').textContent = 'assets/config.js has no Supabase URL / key yet.';
@@ -72,6 +81,25 @@
     return step();
   }
 
+  function drawLetter() { $('#letter').innerHTML = renderBlocks(fillPlaceholders(current.letter || '', current.today_nz, current.count)); }
+  function stamp() {
+    var t = new Date(), p = function (x) { return (x < 10 ? '0' : '') + x; };
+    $('#live').textContent = 'Live: follows edits to the letter and new signatures · checked ' + p(t.getHours()) + ':' + p(t.getMinutes()) + ':' + p(t.getSeconds());
+  }
+  // The letter text and the number of signatures are public, so the page can watch them cheaply
+  // and only fetch the names and signatures again when the number changes.
+  function watch() {
+    if (document.hidden || !current || loading) return;
+    rpc('public_state', {}).then(function (st) {
+      var letter = st && st.content && st.content.letter;
+      if (typeof st.count === 'number' && st.count !== current.count) { load(true); return; }
+      if (letter && letter !== current.letter) { current.letter = letter; drawLetter(); }
+      stamp();
+    }).catch(function () {});
+  }
+  setInterval(watch, 5000);
+  document.addEventListener('visibilitychange', function () { if (!document.hidden) watch(); });
+
   function render(d) {
     var s = d.settings || {};
     function on(k) { return s[k] && s[k] !== 'off'; }
@@ -80,7 +108,7 @@
     // the browser offers this as the file name when saving as PDF
     document.title = 'Joint letter from UC students - ' + (d.today_short || d.today_nz);
 
-    $('#letter').innerHTML = renderBlocks(fillPlaceholders(d.letter || '', d.today_nz, n));
+    drawLetter();
 
     var mt = rows.filter(function (r) { return r.programme === MT; }), others = rows.filter(function (r) { return r.programme !== MT; });
     var items = ['<li><strong>' + plural(n, 'student') + '</strong> ' + (n === 1 ? 'has' : 'have') + ' signed this letter' +

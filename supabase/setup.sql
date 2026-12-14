@@ -29,15 +29,17 @@ begin
   if to_regclass('private.admin_auth') is null then
     select string_agg(x, ', ') into v_taken from (
       select 'table public.' || t as x
-        from unnest(array['signatures','signature_images','content','letter','settings','history']) as t
+        from unnest(array['signatures','signature_images','content','letter','settings','history','letter_blocks','letter_edits','letter_presence']) as t
        where to_regclass('public.' || t) is not null
       union all
       select distinct 'function ' || n.nspname || '.' || p.proname
         from pg_proc p join pg_namespace n on n.oid = p.pronamespace
        where (n.nspname = 'public' and p.proname in ('public_state','submit_signature','admin_overview','admin_save_intro',
-                'admin_save_letter','admin_save_settings','admin_delete_field_values','admin_set_comment','admin_report'))
+                'admin_save_letter','admin_save_settings','admin_delete_field_values','admin_set_comment','admin_report',
+                'wiki_state','wiki_save','wiki_history','wiki_edit','wiki_restore'))
           or (n.nspname = 'private' and p.proname in ('setting','field_mode','squish','nz_label','nz_date','nz_long_date',
-                'nz_wall','deadline','require_admin','pick_option','record_history','letter_counts'))
+                'nz_wall','deadline','require_admin','pick_option','record_history','letter_counts',
+                'wiki_is_open','split_blocks','block_label','sync_letter','rebuild_blocks','wiki_guard'))
     ) found;
     if v_taken is not null then
       raise exception 'Stopped, nothing was changed: this project already has % (another app uses these names). Please run this file in a new, empty Supabase project.', v_taken;
@@ -162,6 +164,43 @@ begin
   end if;
 end $$;
 
+-- ---------------------------------------------------------------------
+-- The shared editing page: the letter as a list of blocks (paragraphs),
+-- every edit with the editor's name, and who is editing right now.
+-- content.letter always holds the blocks joined together, so the sign-up
+-- page, the admin page and the report keep reading one text.
+-- ---------------------------------------------------------------------
+alter table public.letter add column if not exists rev int not null default 0;
+
+create table if not exists public.letter_blocks (
+  id        bigint generated always as identity primary key,
+  pos       int not null,
+  body      text not null,
+  rev       int not null default 1,
+  edited_by text,                 -- null = original text
+  edited_at timestamptz
+);
+create index if not exists letter_blocks_pos_idx on public.letter_blocks (pos, id);
+
+create table if not exists public.letter_edits (
+  id           bigint generated always as identity primary key,
+  at           timestamptz not null default now(),
+  name         text,
+  kind         text not null,     -- initial | edit | restore | organiser
+  block_id     bigint,
+  label        text,
+  old_body     text,
+  new_body     text,
+  letter_after text not null
+);
+
+create table if not exists public.letter_presence (
+  client   text primary key,
+  block_id bigint not null,
+  name     text not null,
+  seen_at  timestamptz not null default now()
+);
+
 -- Lock everything down. No policies = nobody reaches the tables directly;
 -- all access goes through the functions below.
 alter table public.signatures       enable row level security;
@@ -170,10 +209,15 @@ alter table public.content          enable row level security;
 alter table public.letter           enable row level security;
 alter table public.settings         enable row level security;
 alter table public.history          enable row level security;
+alter table public.letter_blocks    enable row level security;
+alter table public.letter_edits     enable row level security;
+alter table public.letter_presence  enable row level security;
 revoke all on table public.signatures, public.signature_images, public.content,
                     public.letter, public.settings, public.history
   from anon, authenticated;
-revoke all on sequence public.signatures_id_seq, public.history_id_seq from anon, authenticated;
+revoke all on table public.letter_blocks, public.letter_edits, public.letter_presence from anon, authenticated;
+revoke all on sequence public.signatures_id_seq, public.history_id_seq,
+                       public.letter_blocks_id_seq, public.letter_edits_id_seq from anon, authenticated;
 
 
 -- ---------------------------------------------------------------------
@@ -190,7 +234,8 @@ insert into public.settings (key, value) values
   ('deadline',           ((timestamp '2026-12-15 21:00') at time zone 'Pacific/Auckland')::text),
   ('send_date',          'tonight, 15 December'),
   ('comments_mode',      'off'),
-  ('comments_in_report', 'yes')
+  ('comments_in_report', 'yes'),
+  ('wiki_mode',          'open')
 on conflict do nothing;
 
 insert into public.content (key, value) values
@@ -324,6 +369,101 @@ language sql as $$
   values (p_target, p_version, p_old, p_new)
 $$;
 
+-- ---- shared editing page helpers -------------------------------------
+-- Editing is open unless the organiser locked it, and only while signatures are open.
+create or replace function private.wiki_is_open() returns boolean
+language plpgsql stable as $$
+declare v_deadline timestamptz;
+begin
+  if coalesce(private.setting('wiki_mode'), 'open') = 'locked' then return false; end if;
+  v_deadline := private.deadline();
+  return v_deadline is null or now() <= v_deadline;
+end $$;
+
+-- Text → blocks. A blank line ends a block; spaces at line ends are dropped.
+create or replace function private.split_blocks(t text) returns text[]
+language sql immutable as $$
+  select coalesce(array_agg(b order by ord), '{}'::text[])
+  from (
+    select btrim(regexp_replace(x, E'[ \t]+(\n|$)', E'\\1', 'g'), E' \t\n') as b, ord
+    from regexp_split_to_table(replace(replace(coalesce(t, ''), E'\r\n', E'\n'), E'\r', E'\n'), E'\n[ \t]*\n')
+         with ordinality as s(x, ord)
+  ) q
+  where b <> ''
+$$;
+
+create or replace function private.block_label(t text) returns text
+language sql immutable as $$
+  select left(private.squish(split_part(coalesce(t, ''), E'\n', 1)), 60)
+$$;
+
+-- Joins the blocks into content.letter and counts one more revision.
+create or replace function private.sync_letter() returns text
+language plpgsql as $$
+declare v text;
+begin
+  select string_agg(body, E'\n\n' order by pos, id) into v from public.letter_blocks;
+  if v is null or length(v) > 20000 then raise exception 'letter'; end if;
+  insert into public.content (key, value, updated_at) values ('letter', v, now())
+  on conflict (key) do update set value = excluded.value, updated_at = now();
+  update public.letter set rev = rev + 1, updated_at = now() where id = 1;
+  return v;
+end $$;
+
+-- Replaces the whole letter. Blocks whose text is unchanged keep their row
+-- (and with it the name of whoever last edited them); changed text is
+-- credited to p_by (null = original text).
+create or replace function private.rebuild_blocks(p_text text, p_by text) returns void
+language plpgsql as $$
+declare
+  v_parts text[]; v_ids bigint[] := '{}'; v_used bigint[] := '{}'; v_id bigint; n int; i int;
+begin
+  v_parts := private.split_blocks(p_text);
+  n := coalesce(array_length(v_parts, 1), 0);
+  if n = 0 then raise exception 'letter'; end if;
+  for i in 1..n loop
+    select id into v_id from public.letter_blocks
+     where body = v_parts[i] and not (id = any (v_used)) order by pos, id limit 1;
+    if found then v_ids[i] := v_id; v_used := v_used || v_id; else v_ids[i] := null; end if;
+  end loop;
+  for i in 1..n loop
+    if v_ids[i] is null then
+      select id into v_id from public.letter_blocks
+       where not (id = any (v_used)) order by pos, id limit 1;
+      if found then
+        update public.letter_blocks
+           set body = v_parts[i], rev = rev + 1, edited_by = p_by,
+               edited_at = case when p_by is null then null else now() end
+         where id = v_id;
+      else
+        insert into public.letter_blocks (pos, body, edited_by, edited_at)
+        values (i, v_parts[i], p_by, case when p_by is null then null else now() end)
+        returning id into v_id;
+      end if;
+      v_ids[i] := v_id; v_used := v_used || v_id;
+    end if;
+  end loop;
+  for i in 1..n loop
+    update public.letter_blocks set pos = i where id = v_ids[i] and pos <> i;
+  end loop;
+  delete from public.letter_blocks where not (id = any (v_used));
+end $$;
+
+-- Shared limits for anything the public may write to the letter.
+create or replace function private.wiki_guard(p_name text) returns text
+language plpgsql as $$
+declare v_name text; n int;
+begin
+  if not private.wiki_is_open() then raise exception 'closed'; end if;
+  v_name := private.squish(p_name);
+  if v_name = '' or length(v_name) > 40 then raise exception 'name'; end if;
+  select count(*) into n from public.letter_edits;
+  if n >= 3000 then raise exception 'full'; end if;
+  select count(*) into n from public.letter_edits where at > now() - interval '1 minute';
+  if n >= 40 then raise exception 'busy'; end if;
+  return v_name;
+end $$;
+
 create or replace function private.letter_counts() returns jsonb
 language plpgsql stable as $$
 declare
@@ -331,14 +471,15 @@ declare
   v_cur int;
   v_old int;
   v_label text;
+  v_rev int;
 begin
-  select version, private.nz_label(updated_at) into v_ver, v_label from public.letter where id = 1;
+  select version, rev, private.nz_label(updated_at) into v_ver, v_rev, v_label from public.letter where id = 1;
   select count(*) filter (where letter_version = v_ver),
          count(*) filter (where letter_version is distinct from v_ver)
     into v_cur, v_old
   from public.signatures
   where not replaced and not excluded;
-  return jsonb_build_object('version', v_ver, 'updated_label', v_label, 'current', v_cur, 'earlier', v_old);
+  return jsonb_build_object('version', v_ver, 'rev', v_rev, 'updated_label', v_label, 'current', v_cur, 'earlier', v_old);
 end $$;
 
 
@@ -357,7 +498,7 @@ declare
   v_mode     text;
 begin
   select coalesce(jsonb_object_agg(key, value), '{}'::jsonb) into v_content from public.content;
-  select version, jsonb_build_object('version', version, 'updated_label', private.nz_label(updated_at))
+  select version, jsonb_build_object('version', version, 'rev', rev, 'updated_label', private.nz_label(updated_at))
     into v_ver, v_letter from public.letter where id = 1;
   -- the count is the number of people on the current version of the letter
   select count(*) into v_count from public.signatures
@@ -393,6 +534,7 @@ begin
       'send_date',         coalesce(private.setting('send_date'), '')),
     'content', v_content,
     'letter', v_letter,
+    'wiki_open', private.wiki_is_open(),
     'comments', v_comments);
 end $$;
 
@@ -504,6 +646,163 @@ end $$;
 
 
 -- ---------------------------------------------------------------------
+-- PUBLIC: the shared editing page.
+-- Anyone with the link can read the letter, change a block under a name
+-- they type, see who changed what, and bring an earlier version back.
+-- Editor names are public by design. Signatories' names never are.
+-- ---------------------------------------------------------------------
+create or replace function public.wiki_state(p jsonb default '{}'::jsonb) returns jsonb
+language plpgsql security definer set search_path = public, pg_temp as $$
+declare
+  v_client text; v_name text; v_open boolean; v_deadline timestamptz;
+  v_blocks jsonb; v_ver int; v_rev int; v_count int; v_label text;
+begin
+  v_open := private.wiki_is_open();
+  v_client := left(coalesce(p->>'client', ''), 40);
+  if v_client <> '' then
+    if v_open and coalesce(p->>'editing', '') ~ '^\d{1,15}$' then
+      v_name := left(private.squish(p->>'name'), 40);
+      if v_name <> '' then
+        delete from public.letter_presence where seen_at < now() - interval '2 minutes';
+        if (select count(*) from public.letter_presence) < 300 then
+          insert into public.letter_presence (client, block_id, name, seen_at)
+          values (v_client, (p->>'editing')::bigint, v_name, now())
+          on conflict (client) do update set block_id = excluded.block_id, name = excluded.name, seen_at = now();
+        end if;
+      end if;
+    elsif p->>'left' = 'true' then
+      delete from public.letter_presence where client = v_client;
+    end if;
+  end if;
+
+  select coalesce(jsonb_agg(jsonb_build_object(
+           'id', b.id, 'rev', b.rev, 'body', b.body, 'by', b.edited_by,
+           'at', case when b.edited_at is null then null else floor(extract(epoch from b.edited_at)) end,
+           'editing', (select coalesce(jsonb_agg(distinct pr.name), '[]'::jsonb)
+                         from public.letter_presence pr
+                        where pr.block_id = b.id and pr.client <> v_client
+                          and pr.seen_at > now() - interval '12 seconds')
+         ) order by b.pos, b.id), '[]'::jsonb)
+    into v_blocks
+    from public.letter_blocks b;
+
+  select version, rev, private.nz_label(updated_at) into v_ver, v_rev, v_label from public.letter where id = 1;
+  select count(*) into v_count from public.signatures
+   where not replaced and not excluded and letter_version = v_ver;
+  v_deadline := private.deadline();
+
+  return jsonb_build_object(
+    'open', v_open,
+    'locked', (coalesce(private.setting('wiki_mode'), 'open') = 'locked'),
+    'closed', (v_deadline is not null and now() > v_deadline),
+    'deadline_label', case when v_deadline is null then null else private.nz_label(v_deadline) end,
+    'rev', v_rev, 'version', v_ver, 'updated_label', v_label, 'count', v_count,
+    'today_nz', private.nz_long_date(now()),
+    'now', floor(extract(epoch from now())),
+    'edits', (select count(*) from public.letter_edits where kind <> 'initial'),
+    'blocks', v_blocks);
+end $$;
+
+
+-- One block changed. p = { block_id, base_rev, body, name }
+-- Errors: closed, name, full, busy, gone, conflict, body, placeholder, letter
+create or replace function public.wiki_save(p jsonb) returns jsonb
+language plpgsql security definer set search_path = public, pg_temp as $$
+declare
+  v_name text; v_id bigint; v_base int; v_body text; v_parts text[]; v_new text;
+  r public.letter_blocks%rowtype; n int; i int; v_letter text;
+begin
+  v_name := private.wiki_guard(p->>'name');
+  if coalesce(p->>'block_id', '') !~ '^\d{1,15}$' or coalesce(p->>'base_rev', '') !~ '^\d{1,9}$' then
+    raise exception 'gone';
+  end if;
+  v_id := (p->>'block_id')::bigint;
+  v_base := (p->>'base_rev')::int;
+
+  -- one writer at a time, so that content.letter always matches the blocks
+  perform 1 from public.letter where id = 1 for update;
+  select * into r from public.letter_blocks where id = v_id;
+  if not found then raise exception 'gone'; end if;
+  if r.rev <> v_base then raise exception 'conflict'; end if;
+
+  v_body := coalesce(p->>'body', '');
+  if length(v_body) > 6000 then raise exception 'body'; end if;
+  if position('{DATE}' in r.body) > 0 and position('{DATE}' in v_body) = 0 then raise exception 'placeholder'; end if;
+  if position('{N}' in r.body) > 0 and position('{N}' in v_body) = 0 then raise exception 'placeholder'; end if;
+
+  v_parts := private.split_blocks(v_body);
+  n := coalesce(array_length(v_parts, 1), 0);
+  v_new := array_to_string(v_parts, E'\n\n');
+  if v_new = r.body then return jsonb_build_object('ok', true, 'changed', false); end if;
+
+  if n = 0 then
+    delete from public.letter_blocks where id = v_id;
+  else
+    if v_parts[1] <> r.body then
+      update public.letter_blocks set body = v_parts[1], rev = rev + 1, edited_by = v_name, edited_at = now() where id = v_id;
+    end if;
+    if n > 1 then
+      update public.letter_blocks set pos = pos + n - 1 where pos > r.pos;
+      for i in 2..n loop
+        insert into public.letter_blocks (pos, body, edited_by, edited_at) values (r.pos + i - 1, v_parts[i], v_name, now());
+      end loop;
+    end if;
+  end if;
+
+  v_letter := private.sync_letter();
+  insert into public.letter_edits (name, kind, block_id, label, old_body, new_body, letter_after)
+  values (v_name, 'edit', v_id, private.block_label(r.body), r.body, v_new, v_letter);
+  return jsonb_build_object('ok', true, 'changed', true);
+end $$;
+
+
+-- The list of versions, newest first (who, when, which part). Texts come from wiki_edit.
+create or replace function public.wiki_history() returns jsonb
+language plpgsql security definer set search_path = public, pg_temp as $$
+begin
+  return (
+    select coalesce(jsonb_agg(jsonb_build_object(
+             'id', e.id, 'when', private.nz_label(e.at), 'at', floor(extract(epoch from e.at)),
+             'name', e.name, 'kind', e.kind, 'block_id', e.block_id, 'label', e.label) order by e.id desc), '[]'::jsonb)
+    from (select * from public.letter_edits order by id desc limit 400) e);
+end $$;
+
+
+create or replace function public.wiki_edit(p_id bigint) returns jsonb
+language plpgsql security definer set search_path = public, pg_temp as $$
+declare e public.letter_edits%rowtype;
+begin
+  select * into e from public.letter_edits where id = p_id;
+  if not found then raise exception 'not_found'; end if;
+  return jsonb_build_object('id', e.id, 'when', private.nz_label(e.at), 'name', e.name, 'kind', e.kind,
+    'label', e.label, 'old_body', e.old_body, 'new_body', e.new_body, 'letter_after', e.letter_after,
+    'is_current', (e.letter_after = (select value from public.content where key = 'letter')));
+end $$;
+
+
+-- Bring the whole letter back to how it was after one edit. p = { edit_id, name }
+create or replace function public.wiki_restore(p jsonb) returns jsonb
+language plpgsql security definer set search_path = public, pg_temp as $$
+declare
+  v_name text; e public.letter_edits%rowtype; v_cur text; v_after text;
+begin
+  v_name := private.wiki_guard(p->>'name');
+  if coalesce(p->>'edit_id', '') !~ '^\d{1,15}$' then raise exception 'not_found'; end if;
+  perform 1 from public.letter where id = 1 for update;
+  select * into e from public.letter_edits where id = (p->>'edit_id')::bigint;
+  if not found then raise exception 'not_found'; end if;
+  select value into v_cur from public.content where key = 'letter';
+  if e.letter_after = v_cur then return jsonb_build_object('ok', true, 'changed', false); end if;
+
+  perform private.rebuild_blocks(e.letter_after, v_name);
+  v_after := private.sync_letter();
+  insert into public.letter_edits (name, kind, label, old_body, new_body, letter_after)
+  values (v_name, 'restore', 'Restored the version of ' || private.nz_label(e.at), v_cur, v_after, v_after);
+  return jsonb_build_object('ok', true, 'changed', true);
+end $$;
+
+
+-- ---------------------------------------------------------------------
 -- ADMIN: every function below checks the secret first
 -- ---------------------------------------------------------------------
 create or replace function public.admin_overview(p_secret text) returns jsonb
@@ -524,6 +823,7 @@ begin
     'field_visa',        private.field_mode('field_visa'),
     'comments_mode',     case when coalesce(private.setting('comments_mode'),'') in ('off','approve','immediate') then private.setting('comments_mode') else 'off' end,
     'comments_in_report', case when coalesce(private.setting('comments_in_report'),'') = 'no' then 'no' else 'yes' end,
+    'wiki_mode',         case when coalesce(private.setting('wiki_mode'),'') = 'locked' then 'locked' else 'open' end,
     'send_date',         coalesce(private.setting('send_date'), ''),
     'deadline_nz',       case when v_deadline is null then '' else private.nz_wall(v_deadline) end,
     'deadline_label',    case when v_deadline is null then null else private.nz_label(v_deadline) end);
@@ -562,6 +862,11 @@ begin
     'settings', v_settings,
     'content',  v_content,
     'letter',   private.letter_counts(),
+    'wiki',     jsonb_build_object(
+                  'open',  private.wiki_is_open(),
+                  'edits', (select count(*) from public.letter_edits where kind <> 'initial'),
+                  'last',  (select jsonb_build_object('name', e.name, 'when', private.nz_label(e.at))
+                              from public.letter_edits e where e.kind <> 'initial' order by e.id desc limit 1)),
     'counts',   v_counts,
     'comments', v_comments,
     'history',  v_history,
@@ -591,13 +896,15 @@ begin
 end $$;
 
 
-create or replace function public.admin_save_letter(p_secret text, p_summary text, p_letter text, p_bump boolean) returns jsonb
+drop function if exists public.admin_save_letter(text, text, text, boolean);
+create or replace function public.admin_save_letter(p_secret text, p_summary text, p_letter text, p_bump boolean, p_rev int default null) returns jsonb
 language plpgsql security definer set search_path = public, pg_temp as $$
 declare
   v_old jsonb; v_new jsonb; v_ver int; v_lines text[]; l text; n int := 0;
-  v_summary text; v_letter text;
+  v_summary text; v_letter text; v_cur text; v_rev int; v_after text;
 begin
   perform private.require_admin(p_secret);
+  select rev into v_rev from public.letter where id = 1 for update;
 
   v_summary := trim(replace(coalesce(p_summary, ''), E'\r', ''));
   v_lines := regexp_split_to_array(v_summary, E'\n');
@@ -610,16 +917,25 @@ begin
   if n = 0 then raise exception 'requests_empty'; end if;
   if n > 3 then raise exception 'requests_lines'; end if;
 
-  v_letter := trim(replace(coalesce(p_letter, ''), E'\r', ''));
+  v_letter := array_to_string(private.split_blocks(p_letter), E'\n\n');
   if v_letter = '' or length(v_letter) > 20000 then raise exception 'letter'; end if;
 
   select jsonb_build_object('summary', max(value) filter (where key = 'summary'),
                             'letter',  max(value) filter (where key = 'letter'))
     into v_old from public.content where key in ('summary', 'letter');
+  v_cur := v_old->>'letter';
 
-  insert into public.content (key, value, updated_at) values
-    ('summary', v_summary, now()),
-    ('letter',  v_letter, now())
+  -- The letter can also change on the shared editing page. p_rev is the revision this
+  -- admin page loaded; if the letter moved on since, refuse rather than overwrite those edits.
+  if v_letter is distinct from v_cur then
+    if p_rev is not null and p_rev <> v_rev then raise exception 'letter_changed'; end if;
+    perform private.rebuild_blocks(v_letter, 'Organiser');
+    v_after := private.sync_letter();
+    insert into public.letter_edits (name, kind, label, old_body, new_body, letter_after)
+    values ('Organiser', 'organiser', 'Whole letter', v_cur, v_after, v_after);
+  end if;
+
+  insert into public.content (key, value, updated_at) values ('summary', v_summary, now())
   on conflict (key) do update set value = excluded.value, updated_at = now();
 
   if coalesce(p_bump, false) then
@@ -631,7 +947,8 @@ begin
   v_new := jsonb_build_object('summary', v_summary, 'letter', v_letter,
                               'change', case when coalesce(p_bump,false) then 'requests changed' else 'wording only' end);
   perform private.record_history('letter', v_ver, v_old::text, v_new::text);
-  return jsonb_build_object('ok', true, 'version', v_ver, 'updated_label', private.nz_label(now()));
+  return jsonb_build_object('ok', true, 'version', v_ver, 'updated_label', private.nz_label(now()),
+                            'rev', (select rev from public.letter where id = 1));
 end $$;
 
 
@@ -650,6 +967,8 @@ begin
       if v not in ('off','approve','immediate') then raise exception 'setting:%', k; end if;
     elsif k = 'comments_in_report' then
       if v not in ('yes','no') then raise exception 'setting:%', k; end if;
+    elsif k = 'wiki_mode' then
+      if v not in ('open','locked') then raise exception 'setting:%', k; end if;
     elsif k = 'send_date' then
       v := private.squish(v);
       if length(v) > 100 then raise exception 'setting:send_date'; end if;
@@ -772,26 +1091,60 @@ end $$;
 
 
 -- ---------------------------------------------------------------------
+-- First run with the shared editing page: cut the current letter into
+-- blocks and keep it as the first entry of the history ("Original text").
+-- ---------------------------------------------------------------------
+do $$
+declare v text; v_at timestamptz;
+begin
+  if not exists (select 1 from public.letter_blocks) then
+    select updated_at into v_at from public.letter where id = 1;
+    perform private.rebuild_blocks((select value from public.content where key = 'letter'), null);
+    v := private.sync_letter();
+    -- the words did not change, so the "updated" time shown beside the version stays as it was
+    update public.letter set updated_at = v_at where id = 1;
+    if not exists (select 1 from public.letter_edits) then
+      insert into public.letter_edits (name, kind, label, old_body, new_body, letter_after)
+      values (null, 'initial', 'Original text', null, v, v);
+    end if;
+  end if;
+end $$;
+
+
+-- ---------------------------------------------------------------------
 -- Who may call what. (Admin functions verify the secret themselves.)
 -- ---------------------------------------------------------------------
 revoke all on function public.public_state()                                        from public;
 revoke all on function public.submit_signature(jsonb)                               from public;
 revoke all on function public.admin_overview(text)                                  from public;
 revoke all on function public.admin_save_intro(text, text, text)                    from public;
-revoke all on function public.admin_save_letter(text, text, text, boolean)          from public;
+revoke all on function public.admin_save_letter(text, text, text, boolean, int)     from public;
 revoke all on function public.admin_save_settings(text, jsonb)                      from public;
 revoke all on function public.admin_delete_field_values(text, text)                 from public;
 revoke all on function public.admin_set_comment(text, bigint, text)                 from public;
 revoke all on function public.admin_report(text)                                    from public;
+revoke all on function public.wiki_state(jsonb)                                     from public;
+revoke all on function public.wiki_save(jsonb)                                      from public;
+revoke all on function public.wiki_history()                                        from public;
+revoke all on function public.wiki_edit(bigint)                                     from public;
+revoke all on function public.wiki_restore(jsonb)                                   from public;
 
 grant execute on function public.public_state()                                        to anon, authenticated, service_role;
 grant execute on function public.submit_signature(jsonb)                               to anon, authenticated, service_role;
 grant execute on function public.admin_overview(text)                                  to anon, authenticated, service_role;
 grant execute on function public.admin_save_intro(text, text, text)                    to anon, authenticated, service_role;
-grant execute on function public.admin_save_letter(text, text, text, boolean)          to anon, authenticated, service_role;
+grant execute on function public.admin_save_letter(text, text, text, boolean, int)     to anon, authenticated, service_role;
 grant execute on function public.admin_save_settings(text, jsonb)                      to anon, authenticated, service_role;
 grant execute on function public.admin_delete_field_values(text, text)                 to anon, authenticated, service_role;
 grant execute on function public.admin_set_comment(text, bigint, text)                 to anon, authenticated, service_role;
 grant execute on function public.admin_report(text)                                    to anon, authenticated, service_role;
+grant execute on function public.wiki_state(jsonb)                                     to anon, authenticated, service_role;
+grant execute on function public.wiki_save(jsonb)                                      to anon, authenticated, service_role;
+grant execute on function public.wiki_history()                                        to anon, authenticated, service_role;
+grant execute on function public.wiki_edit(bigint)                                     to anon, authenticated, service_role;
+grant execute on function public.wiki_restore(jsonb)                                   to anon, authenticated, service_role;
+
+-- make the API notice the new functions straight away
+notify pgrst, 'reload schema';
 
 -- Done. Open the site's admin page and log in with the secret from STEP 1.

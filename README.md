@@ -13,6 +13,7 @@ prints the letter with the names and signatures from `report.html` (the same PDF
 | `index.html` | public page (form + signature) |
 | `admin.html` | organiser page (needs the admin secret) |
 | `report.html` | A4 report (letter, summary box, names and signatures), print → Save as PDF |
+| `edit.html` | shared editing page: students improve the full letter together, section by section |
 | `assets/config.js` | **the only file to edit**: Supabase URL, anon key, organiser details |
 | `supabase/setup.sql` | paste once into the Supabase SQL Editor (tables, functions, initial wording) |
 
@@ -28,6 +29,23 @@ prints the letter with the names and signatures from `report.html` (the same PDF
 5. Open the site: `https://<your-github-user>.github.io/<repo>/`. The admin page is
    `/admin.html`; log in with the secret from step 2.
 
+## Shared editing page (`edit.html`)
+
+* Anyone with the link can edit the full letter one section at a time (pencil button).
+  The page asks for a name once; that name is shown beside the section and in the history.
+* Everyone's page follows the others within a few seconds (it asks the database for the
+  current state every 3 seconds): new text, who edited it, and who is editing right now.
+* Every change is kept. **History** shows what changed, the whole letter at that point,
+  and can restore any earlier version.
+* The sign-up page, the organiser page and the report always use the current text, so
+  the PDF follows the edits.
+* Edits made there never raise the letter version. If the meaning of the requests
+  changes, the organiser saves the letter on `admin.html` with "Requests changed".
+* Editing closes by itself when signatures close. The organiser can also lock it on
+  `admin.html` (Summary and full letter → Shared editing page).
+* Upgrading an existing database: paste the latest `supabase/setup.sql` again, leaving
+  the STEP 1 placeholder as it is. Signatures, settings and the secret are kept.
+
 ## Privacy / security notes
 
 * Row Level Security is on for every table and no policies exist, so nothing can be
@@ -37,6 +55,8 @@ prints the letter with the names and signatures from `report.html` (the same PDF
   the `admin_*` functions, each of which checks the admin secret first (stored as a
   salted hash inside the database, never in this repository).
 * The anon key in `config.js` is designed to be public.
+* Names typed on the shared editing page are public by design and are stored apart
+  from the signatures. The editing functions never return signatories' names or images.
 * Signature images are stored in the database (≤ 50 KB PNG each), not in a public bucket.
 
 ## Removing test entries

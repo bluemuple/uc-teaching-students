@@ -50,8 +50,15 @@
       </details>
       <details class="panel" open id="letter-panel">
         <summary>Summary and full letter — <span class="v" id="letter-v"></span></summary>
+        <fieldset class="radios">
+          <legend>Shared editing page</legend>
+          <p class="hint">Students can change the full letter on the <a href="edit.html" target="_blank" rel="noopener">shared editing page</a>. Every change is kept in its history and can be restored there. <span id="wiki-stats"></span></p>
+          <label class="check"><input type="radio" name="wk" value="open"><span>Open to everyone with the link (closes by itself when signatures close)</span></label>
+          <label class="check"><input type="radio" name="wk" value="locked"><span>Locked: only you can change the letter, in the box below</span></label>
+          <div class="actions"><button type="button" class="btn" id="save-wiki">Save</button></div>
+        </fieldset>
         <div class="field"><label for="w-summary">Summary — up to 3 lines, 160 characters per line</label><textarea id="w-summary" rows="6"></textarea><p class="hint" id="lines-info"></p></div>
-        <div class="field"><label for="w-letter">Full letter — {DATE} and {N} are filled in automatically</label><textarea id="w-letter" rows="24"></textarea></div>
+        <div class="field"><label for="w-letter">Full letter — {DATE} and {N} are filled in automatically</label><textarea id="w-letter" rows="24"></textarea><p class="hint">This box shows the letter as it was when you opened or last reloaded this page. If students have edited it since, saving here is refused so that their edits are not overwritten.</p></div>
         <div class="preview"><div class="preview-label">Preview — as shown on the public page</div>
           <div class="org"><div class="requests" id="pv-summary"></div></div>
           <div class="preview-label">Preview — full letter</div><div class="letter" id="pv-letter"></div></div>
@@ -99,9 +106,9 @@
       <h2>4. Reports</h2>
       <div id="r-summary"></div>
       <div class="actions">
-        <a class="btn primary" href="report.html" target="_blank" rel="noopener">Open the report (letter, names and signatures)</a>
+        <a class="btn primary" href="report.html" target="_blank" rel="opener">Open the report (letter, names and signatures)</a>
       </div>
-      <p class="hint">The report opens in a new tab and reuses this login. The same PDF goes to both organisations. In the browser’s print dialog choose “Save as PDF”, A4, and untick headers and footers.</p>
+      <p class="hint">The report opens in a new tab and reuses this login. It follows edits to the letter and new signatures by itself. The same PDF goes to both organisations. In the browser’s print dialog choose “Save as PDF”, A4, and untick headers and footers.</p>
       <p id="r-table" class="hint"></p>
       <h3>Recent changes</h3>
       <ul class="hist" id="hist"></ul>

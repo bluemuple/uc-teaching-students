@@ -1,0 +1,52 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="robots" content="noindex, nofollow">
+<title>Edit the joint letter together</title>
+<link rel="stylesheet" href="assets/style.css">
+</head>
+<body class="wiki">
+<header class="top">
+  <div class="wrap">
+    <h1>Edit the joint letter together</h1>
+    <div class="intro">
+      <p>This is the letter that will be sent to UC and the Teaching Council with our names and signatures. Any UC teaching student can improve the wording: tap the pencil beside a section, change the text and save.</p>
+      <p>Everyone sees each change within a few seconds, every earlier version stays in the history, and the PDF that is sent always uses the latest text. Please keep it respectful and factual, and do not name individual staff.</p>
+    </div>
+    <p class="wk-status" id="status" role="status"></p>
+    <div class="wk-bar">
+      <a class="btn primary" href="index.html">Sign the letter</a>
+      <button type="button" class="btn" id="open-history">History</button>
+      <span class="wk-me" id="me" hidden>Editing as <strong id="me-name"></strong> · <button type="button" class="linklike" id="me-change">change</button></span>
+    </div>
+  </div>
+</header>
+
+<main class="wrap">
+  <div id="setup-note" class="card" hidden>
+    <h2>Not connected yet</h2>
+    <p>This page is not connected to its database yet. The organiser needs to fill in <code>assets/config.js</code>.</p>
+  </div>
+  <div id="load-error" class="card" hidden>
+    <h2 id="load-error-title">Could not load the letter</h2>
+    <p id="load-error-text">Please check your connection and reload. If it keeps happening, contact the organiser.</p>
+  </div>
+
+  <article class="card wk-paper" id="paper" hidden aria-label="The joint letter, section by section">
+    <div id="blocks"></div>
+  </article>
+  <p class="hint wk-live" id="live" aria-live="off"></p>
+</main>
+
+<footer class="wrap">
+  <p>This page is organised by UC students. It is not an official page of the University of Canterbury or the Teaching Council of Aotearoa New Zealand.</p>
+</footer>
+<div id="toast" class="toast" role="status" aria-live="polite"></div>
+
+<script src="assets/config.js"></script>
+<script src="assets/common.js"></script>
+<script src="assets/edit.js"></script>
+</body>
+</html>

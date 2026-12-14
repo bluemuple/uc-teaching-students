@@ -38,6 +38,12 @@
     $('#summary').innerHTML = renderBlocks(c.summary || '');
     var v = S.letter || {};
     $('#version').textContent = 'Version ' + (v.version || 1) + (v.updated_label ? ', updated ' + v.updated_label : '');
+    // shared editing page: open until signatures close (or until the organiser locks it)
+    // (a database that has not been upgraded yet does not send wiki_open: then the link stays hidden)
+    var wikiOpen = S.wiki_open === true && !S.closed;
+    $('#edit-invite').hidden = typeof S.wiki_open !== 'boolean';
+    $('#edit-link-text').textContent = wikiOpen ? 'Edit the letter together' : 'See how the letter was written';
+    $('#edit-hint').textContent = wikiOpen ? 'Students are improving the wording of the full letter together until signatures close.' : 'Editing is closed. Every change and who made it is in the history.';
     ['programme', 'endorsement', 'position', 'email'].forEach(function (f) {
       var m = mode(f), wrap = $('[data-field="' + f + '"]');
       wrap.hidden = m === 'off';
@@ -71,8 +77,14 @@
   });
   function openLetter() {
     if (!S) return;
-    var text = fillPlaceholders(S.content.letter || '', S.today_nz || '', S.count);
-    openModal('The full letter', '<div class="letter">' + renderBlocks(text) + '</div>');
+    function body() { return '<div class="letter">' + renderBlocks(fillPlaceholders(S.content.letter || '', S.today_nz || '', S.count)) + '</div>'; }
+    openModal('The full letter', body());
+    // the letter can change on the shared editing page: show the text as it is right now
+    var before = S.content.letter;
+    load().then(function () {
+      var d = document.getElementById('app-dialog');
+      if (d && d.hasAttribute('open') && S.content.letter !== before && d.querySelector('.dlg-title').textContent === 'The full letter') d.querySelector('.dlg-body').innerHTML = body();
+    });
   }
   function openComments() {
     var list = (S && S.comments) || [];
