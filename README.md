@@ -1,9 +1,10 @@
-# UC teaching students' request — signature site
+# UC students' joint letter — signature site
 
 A small static site (GitHub Pages) with a Supabase database behind it.
-Students read two requests, fill in a short form, sign with a finger, and submit.
+Students read one joint letter to the University of Canterbury and the Teaching Council,
+fill in a short form, sign with a finger, and submit.
 The organiser logs in to `admin.html` to edit wording, settings and comments, and
-prints each organisation's letter with the names and signatures from `report.html`.
+prints the letter with the names and signatures from `report.html` (the same PDF goes to both).
 
 ## Files
 
@@ -11,7 +12,7 @@ prints each organisation's letter with the names and signatures from `report.htm
 | --- | --- |
 | `index.html` | public page (form + signature) |
 | `admin.html` | organiser page (needs the admin secret) |
-| `report.html?org=uc` / `?org=tc` | A4 report, print → Save as PDF |
+| `report.html` | A4 report (letter, summary box, names and signatures), print → Save as PDF |
 | `assets/config.js` | **the only file to edit**: Supabase URL, anon key, organiser details |
 | `supabase/setup.sql` | paste once into the Supabase SQL Editor (tables, functions, initial wording) |
 
@@ -42,6 +43,6 @@ prints each organisation's letter with the names and signatures from `report.htm
 
 In the Supabase Table Editor open `signatures` and remove the test rows (their
 signature images go with them), or tick `excluded` to keep a row but leave it out
-of the count and the reports.
+of the count and the report.
 
 To change the admin secret, run `setup.sql` again with a new value in STEP 1.

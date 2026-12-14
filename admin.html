@@ -4,14 +4,14 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="robots" content="noindex, nofollow">
-<title>Organiser admin — UC teaching students' request</title>
+<title>Organiser admin — UC students' joint letter</title>
 <link rel="stylesheet" href="assets/style.css">
 </head>
 <body>
 <header class="top">
   <div class="wrap">
     <h1>Organiser admin</h1>
-    <p class="hint">UC teaching students' request — private page. <a href="index.html">Open the public page</a></p>
+    <p class="hint">UC students' joint letter — private page. <a href="index.html">Open the public page</a></p>
   </div>
 </header>
 
@@ -48,12 +48,20 @@
         <div class="preview"><div class="preview-label">Preview</div><h3 id="pv-title"></h3><div id="pv-intro"></div></div>
         <div class="actions"><button type="button" class="btn primary" id="save-intro">Save</button></div>
       </details>
-      <div id="org-panels"></div>
+      <details class="panel" open id="letter-panel">
+        <summary>Summary and full letter — <span class="v" id="letter-v"></span></summary>
+        <div class="field"><label for="w-summary">Summary — up to 3 lines, 160 characters per line</label><textarea id="w-summary" rows="6"></textarea><p class="hint" id="lines-info"></p></div>
+        <div class="field"><label for="w-letter">Full letter — {DATE} and {N} are filled in automatically</label><textarea id="w-letter" rows="24"></textarea></div>
+        <div class="preview"><div class="preview-label">Preview — as shown on the public page</div>
+          <div class="org"><div class="requests" id="pv-summary"></div></div>
+          <div class="preview-label">Preview — full letter</div><div class="letter" id="pv-letter"></div></div>
+        <div class="actions"><button type="button" class="btn primary" id="save-letter">Save…</button></div>
+      </details>
     </section>
 
     <section class="card" id="sec-fields">
       <h2>2. Form fields</h2>
-      <p class="hint">Full name and the signature are always required. A field set to Off disappears from the form, the privacy notice and the reports.</p>
+      <p class="hint">Full name and the signature are always required. A field set to Off disappears from the form, the privacy notice and the report.</p>
       <div class="tbl-wrap"><table class="modes" id="modes"></table></div>
       <div class="field">
         <label for="f-deadline">Closing time (NZ time)</label>
@@ -61,9 +69,9 @@
         <p class="hint" id="f-deadline-now"></p>
       </div>
       <div class="field">
-        <label for="f-senddate">Sending date (shown on the thank-you screen and as the date on the letters)</label>
-        <input type="text" id="f-senddate" maxlength="100" placeholder="e.g. Thursday 18 December 2026">
-        <p class="hint">Leave blank to say “shortly” on the thank-you screen and to date the letters with the day you print them.</p>
+        <label for="f-senddate">When the letter will be sent (shown on the thank-you screen)</label>
+        <input type="text" id="f-senddate" maxlength="100" placeholder="e.g. tonight, 15 December">
+        <p class="hint">It completes the sentence “The organiser will send the letter to UC and the Teaching Council …”. Leave blank to say “shortly”. The letter itself is dated with the day you print it.</p>
       </div>
       <div class="actions"><button type="button" class="btn primary" id="save-fields">Save</button></div>
     </section>
@@ -77,7 +85,7 @@
         <label class="check"><input type="radio" name="cm" value="immediate"><span>On, publish immediately</span></label>
       </fieldset>
       <fieldset class="radios">
-        <legend>Include approved comments in the PDF reports</legend>
+        <legend>Include approved comments in the PDF report</legend>
         <label class="check"><input type="radio" name="cr" value="yes"><span>Yes</span></label>
         <label class="check"><input type="radio" name="cr" value="no"><span>No</span></label>
       </fieldset>
@@ -91,10 +99,9 @@
       <h2>4. Reports</h2>
       <div id="r-summary"></div>
       <div class="actions">
-        <a class="btn primary" href="report.html?org=uc" target="_blank" rel="noopener">Report for the University of Canterbury</a>
-        <a class="btn primary" href="report.html?org=tc" target="_blank" rel="noopener">Report for the Teaching Council</a>
+        <a class="btn primary" href="report.html" target="_blank" rel="noopener">Open the report (letter, names and signatures)</a>
       </div>
-      <p class="hint">Each report opens in a new tab and reuses this login. In the browser’s print dialog choose “Save as PDF”, A4, and untick headers and footers.</p>
+      <p class="hint">The report opens in a new tab and reuses this login. The same PDF goes to both organisations. In the browser’s print dialog choose “Save as PDF”, A4, and untick headers and footers.</p>
       <p id="r-table" class="hint"></p>
       <h3>Recent changes</h3>
       <ul class="hist" id="hist"></ul>

@@ -8,7 +8,6 @@
   var KEY = 'ucr_admin_secret';
   var secret = sessionStorage.getItem(KEY) || '';
   var OV = null;
-  var ORG_NAMES = { uc: 'University of Canterbury', tc: 'Teaching Council' };
   var FIELD_ROWS = [['programme', 'Programme'], ['endorsement', 'Endorsement'], ['position', 'Teaching position for 2027'], ['email', 'UC email'], ['visa', 'Visa tick']];
 
   function toast(msg, isErr) {
@@ -22,9 +21,9 @@
       unauthorised: 'Wrong secret. Please log in again.',
       not_configured: 'assets/config.js has no Supabase URL / key yet.',
       network: 'Could not reach Supabase. Check your connection and the URL in assets/config.js.',
-      requests_lines: 'Requests: at most 3 lines.', requests_line: 'Requests: each line must be 160 characters or fewer.',
-      requests_empty: 'Requests: please enter at least one line.', letter: 'The full letter cannot be empty.',
-      heading: 'The organisation name cannot be empty.', title: 'The title cannot be empty.'
+      requests_lines: 'Summary: at most 3 lines.', requests_line: 'Summary: each line must be 160 characters or fewer.',
+      requests_empty: 'Summary: please enter at least one line.', letter: 'The full letter cannot be empty.',
+      title: 'The title cannot be empty.'
     };
     return map[m] || ('Error: ' + m);
   }
@@ -49,39 +48,20 @@
   }
 
   // ---- wording panels ------------------------------------------------
-  function orgPanel(org) {
-    return '<details class="panel" open data-org="' + org + '">' +
-      '<summary>' + esc(ORG_NAMES[org]) + ' — <span class="v"></span></summary>' +
-      '<div class="field"><label for="w-' + org + '-heading">Organisation name shown on the page</label><input id="w-' + org + '-heading" type="text" maxlength="160"></div>' +
-      '<div class="field"><label for="w-' + org + '-requests">Requests (B) — up to 3 lines, 160 characters per line</label><textarea id="w-' + org + '-requests" rows="4"></textarea><p class="hint lines-info"></p></div>' +
-      '<div class="field"><label for="w-' + org + '-letter">Full letter (C) — {DATE} and {N} are filled in automatically</label><textarea id="w-' + org + '-letter" rows="22"></textarea></div>' +
-      '<div class="preview"><div class="preview-label">Preview — as shown on the public page</div>' +
-        '<div class="org"><p class="org-head" style="cursor:default"><span class="pv-heading"></span></p><div class="org-body"><div class="pv-requests"></div></div></div>' +
-        '<div class="preview-label">Preview — full letter</div><div class="letter pv-letter"></div></div>' +
-      '<div class="actions"><button type="button" class="btn primary save-org" data-org="' + org + '">Save…</button></div>' +
-      '</details>';
-  }
   function previewIntro() { $('#pv-title').textContent = $('#w-title').value; $('#pv-intro').innerHTML = renderBlocks($('#w-intro').value); }
-  function previewOrg(org) {
-    var p = $('[data-org="' + org + '"]');
-    $('.pv-heading', p).textContent = $('#w-' + org + '-heading').value;
-    var req = $('#w-' + org + '-requests').value;
-    $('.pv-requests', p).innerHTML = renderBlocks(req);
+  function previewLetter() {
+    var req = $('#w-summary').value;
+    $('#pv-summary').innerHTML = renderBlocks(req);
     var lines = req.split(/\r?\n/).filter(function (l) { return l.trim(); });
     var longest = lines.reduce(function (m, l) { return Math.max(m, l.length); }, 0);
-    var info = $('.lines-info', p);
+    var info = $('#lines-info');
     info.textContent = lines.length + '/3 lines · longest line ' + longest + '/160 characters';
-    info.className = 'lines-info ' + (lines.length > 3 || longest > 160 ? 'error' : 'hint');
-    var n = (OV && OV.orgs && OV.orgs[org]) ? OV.orgs[org].current : 0;
-    $('.pv-letter', p).innerHTML = renderBlocks(fillPlaceholders($('#w-' + org + '-letter').value, (OV && OV.today_nz) || '{DATE}', n));
+    info.className = lines.length > 3 || longest > 160 ? 'error' : 'hint';
+    var n = (OV && OV.letter) ? OV.letter.current : 0;
+    $('#pv-letter').innerHTML = renderBlocks(fillPlaceholders($('#w-letter').value, (OV && OV.today_nz) || '{DATE}', n));
   }
-  function wirePanels() {
-    ['w-title', 'w-intro'].forEach(function (id) { $('#' + id).addEventListener('input', previewIntro); });
-    ['uc', 'tc'].forEach(function (org) {
-      ['heading', 'requests', 'letter'].forEach(function (k) { $('#w-' + org + '-' + k).addEventListener('input', function () { previewOrg(org); }); });
-      $('.save-org[data-org="' + org + '"]').addEventListener('click', function () { saveOrg(org); });
-    });
-  }
+  ['w-title', 'w-intro'].forEach(function (id) { $('#' + id).addEventListener('input', previewIntro); });
+  ['w-summary', 'w-letter'].forEach(function (id) { $('#' + id).addEventListener('input', previewLetter); });
 
   function saveIntro() {
     call('admin_save_intro', { p_title: $('#w-title').value, p_intro: $('#w-intro').value })
@@ -89,18 +69,17 @@
       .catch(function (e) { toast(errText(e), true); });
   }
 
-  function saveOrg(org) {
-    var heading = $('#w-' + org + '-heading').value, requests = $('#w-' + org + '-requests').value, letter = $('#w-' + org + '-letter').value;
-    var lines = requests.split(/\r?\n/).filter(function (l) { return l.trim(); });
-    if (!heading.trim()) return toast('The organisation name cannot be empty.', true);
-    if (!lines.length) return toast('Requests: enter at least one line.', true);
-    if (lines.length > 3) return toast('Requests: at most 3 lines.', true);
-    if (lines.some(function (l) { return l.length > 160; })) return toast('Requests: each line must be 160 characters or fewer.', true);
+  function saveLetter() {
+    var summary = $('#w-summary').value, letter = $('#w-letter').value;
+    var lines = summary.split(/\r?\n/).filter(function (l) { return l.trim(); });
+    if (!lines.length) return toast('Summary: enter at least one line.', true);
+    if (lines.length > 3) return toast('Summary: at most 3 lines.', true);
+    if (lines.some(function (l) { return l.length > 160; })) return toast('Summary: each line must be 160 characters or fewer.', true);
     if (!letter.trim()) return toast('The full letter cannot be empty.', true);
-    var o = OV.orgs[org], warn = '';
+    var o = OV.letter, warn = '';
 
     function ask() {
-      return openModal('Save changes — ' + ORG_NAMES[org],
+      return openModal('Save changes to the letter',
         (warn ? '<p class="error">' + esc(warn) + '</p>' : '') +
         '<p>Did the meaning of the requests change?</p>' +
         '<label class="check"><input type="radio" name="vchoice" value="wording"><span><strong>Wording only (meaning unchanged)</strong><br><small class="hint">Stays at version ' + o.version + '. Existing signatures remain valid.</small></span></label>' +
@@ -121,13 +100,13 @@
       if (choice === 'requests' && o.current > 0) {
         confirmStep = openModal('Please confirm',
           '<p><strong>' + plural(o.current, 'signature') + ' will need to be re-confirmed.</strong></p>' +
-          '<p>They are left out of the ' + esc(ORG_NAMES[org]) + ' report until each person signs again on the public page. Continue?</p>',
+          '<p>They are left out of the count and the report until each person signs again on the public page. Continue?</p>',
           [{ label: 'Save and raise version', value: 'yes', primary: true }, { label: 'Cancel', value: 'no' }]);
       }
       return confirmStep.then(function (ok) {
         if (ok !== 'yes') return;
-        return call('admin_save_org', { p_org: org, p_heading: heading, p_requests: requests, p_letter: letter, p_bump: choice === 'requests' })
-          .then(function (r) { toast('Saved. ' + ORG_NAMES[org] + ' is now version ' + r.version + '.'); return reload(); });
+        return call('admin_save_letter', { p_summary: summary, p_letter: letter, p_bump: choice === 'requests' })
+          .then(function (r) { toast('Saved. The letter is now version ' + r.version + '.'); return reload(); });
       });
     }).catch(function (e) { toast(errText(e), true); });
   }
@@ -191,16 +170,12 @@
   // ---- render ----------------------------------------------------------
   function render() {
     var s = OV.settings, c = OV.content, k = OV.counts;
-    if (!$('#org-panels').children.length) { $('#org-panels').innerHTML = orgPanel('uc') + orgPanel('tc'); wirePanels(); }
     $('#w-title').value = c.title || ''; $('#w-intro').value = c.intro || ''; previewIntro();
-    ['uc', 'tc'].forEach(function (org) {
-      var o = OV.orgs[org];
-      $('#w-' + org + '-heading').value = c[org + '_heading'] || '';
-      $('#w-' + org + '-requests').value = c[org + '_requests'] || '';
-      $('#w-' + org + '-letter').value = c[org + '_letter'] || '';
-      $('[data-org="' + org + '"] .v').textContent = 'Version ' + o.version + ', updated ' + o.updated_label + ' · ' + plural(o.current, 'current signature') + (o.earlier ? ', ' + o.earlier + ' on earlier versions' : '');
-      previewOrg(org);
-    });
+    var o = OV.letter;
+    $('#w-summary').value = c.summary || '';
+    $('#w-letter').value = c.letter || '';
+    $('#letter-v').textContent = 'Version ' + o.version + ', updated ' + o.updated_label + ' · ' + plural(o.current, 'current signature') + (o.earlier ? ', ' + o.earlier + ' on earlier versions' : '');
+    previewLetter();
 
     $('#modes').innerHTML = '<thead><tr><th scope="col">Field</th><th scope="col">Setting</th><th scope="col">Values collected</th></tr></thead><tbody>' +
       FIELD_ROWS.map(function (row) {
@@ -227,13 +202,12 @@
         '<button type="button" class="btn small danger c-delete">Delete</button></div></li>';
     }).join('') : '<li class="hint">No comments yet.</li>';
 
-    function orgLine(org, name) { var o = OV.orgs[org]; return '<li>' + name + ': <strong>' + o.current + '</strong> at version ' + o.version + (o.earlier ? ' (+' + o.earlier + ' on earlier versions, asked to re-confirm)' : '') + '</li>'; }
-    $('#r-summary').innerHTML = '<ul class="stats"><li><strong>' + k.total + '</strong> current signatures</li>' +
-      orgLine('uc', 'University of Canterbury letter') + orgLine('tc', 'Teaching Council letter') +
+    $('#r-summary').innerHTML = '<ul class="stats"><li><strong>' + o.current + '</strong> ' + (o.current === 1 ? 'signature' : 'signatures') + ' on version ' + o.version + ' of the letter' +
+      (o.earlier ? ' (+' + o.earlier + ' on earlier versions, asked to re-confirm)' : '') + '</li>' +
       '<li>' + k.excluded + ' excluded · ' + k.replaced + ' replaced by a newer entry · ' + k.pending + ' comments waiting for approval</li></ul>';
     var ref = (C.SUPABASE_URL.match(/^https?:\/\/([^.\/]+)\./) || [])[1];
     $('#r-table').innerHTML = ref
-      ? 'Table view: <a href="https://supabase.com/dashboard/project/' + esc(ref) + '/editor" target="_blank" rel="noopener">Supabase Table Editor</a> → <code>signatures</code>. Tick <code>excluded</code> on a row to leave that person out of the count and the reports.'
+      ? 'Table view: <a href="https://supabase.com/dashboard/project/' + esc(ref) + '/editor" target="_blank" rel="noopener">Supabase Table Editor</a> → <code>signatures</code>. Tick <code>excluded</code> on a row to leave that person out of the count and the report.'
       : '';
     $('#hist').innerHTML = (OV.history || []).map(function (h) { return '<li>' + esc(h.at) + ' — ' + esc(h.target) + (h.version ? ' (v' + h.version + ')' : '') + '</li>'; }).join('') || '<li class="hint">Nothing yet.</li>';
   }
@@ -242,6 +216,7 @@
   $('#login-form').addEventListener('submit', function (e) { e.preventDefault(); login($('#secret').value); });
   $('#logout').addEventListener('click', logout);
   $('#save-intro').addEventListener('click', saveIntro);
+  $('#save-letter').addEventListener('click', saveLetter);
   $('#save-fields').addEventListener('click', saveFields);
   $('#save-comments').addEventListener('click', saveComments);
   $('#f-deadline-clear').addEventListener('click', function () { $('#f-deadline').value = ''; });

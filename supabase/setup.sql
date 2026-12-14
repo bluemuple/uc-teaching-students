@@ -1,5 +1,5 @@
 -- =====================================================================
---  UC teaching students' request site  —  Supabase database setup
+--  UC teaching students' joint letter site  —  Supabase database setup
 --
 --  HOW TO USE
 --   1. Supabase Dashboard → SQL Editor → New query.
@@ -29,15 +29,15 @@ begin
   if to_regclass('private.admin_auth') is null then
     select string_agg(x, ', ') into v_taken from (
       select 'table public.' || t as x
-        from unnest(array['signatures','signature_images','content','orgs','settings','history']) as t
+        from unnest(array['signatures','signature_images','content','letter','settings','history']) as t
        where to_regclass('public.' || t) is not null
       union all
       select distinct 'function ' || n.nspname || '.' || p.proname
         from pg_proc p join pg_namespace n on n.oid = p.pronamespace
        where (n.nspname = 'public' and p.proname in ('public_state','submit_signature','admin_overview','admin_save_intro',
-                'admin_save_org','admin_save_settings','admin_delete_field_values','admin_set_comment','admin_report'))
+                'admin_save_letter','admin_save_settings','admin_delete_field_values','admin_set_comment','admin_report'))
           or (n.nspname = 'private' and p.proname in ('setting','field_mode','squish','nz_label','nz_date','nz_long_date',
-                'nz_wall','deadline','require_admin','pick_option','record_history','org_counts'))
+                'nz_wall','deadline','require_admin','pick_option','record_history','letter_counts'))
     ) found;
     if v_taken is not null then
       raise exception 'Stopped, nothing was changed: this project already has % (another app uses these names). Please run this file in a new, empty Supabase project.', v_taken;
@@ -96,10 +96,7 @@ create table if not exists public.signatures (
   visa              boolean,
   comment           text,
   comment_status    text check (comment_status in ('pending','approved','deleted')),
-  org_uc            boolean not null default false,
-  org_tc            boolean not null default false,
-  uc_version        int,
-  tc_version        int,
+  letter_version    int,                        -- version of the joint letter that was signed
   replaced          boolean not null default false,
   excluded          boolean not null default false
 );
@@ -117,8 +114,9 @@ create table if not exists public.content (
   updated_at timestamptz not null default now()
 );
 
-create table if not exists public.orgs (
-  org        text primary key check (org in ('uc','tc')),
+-- one row: the version of the joint letter
+create table if not exists public.letter (
+  id         int primary key default 1 check (id = 1),
   version    int not null default 1,
   updated_at timestamptz not null default now()
 );
@@ -137,16 +135,43 @@ create table if not exists public.history (
   new_value text
 );
 
+-- ---------------------------------------------------------------------
+-- Upgrade from the first layout (one letter per organisation) to the
+-- single joint letter. Runs only when this project still has that layout.
+-- It never deletes signatures: if any exist, it stops and changes nothing.
+-- ---------------------------------------------------------------------
+alter table public.signatures add column if not exists letter_version int;
+do $$
+declare n int;
+begin
+  if exists (select 1 from information_schema.columns
+              where table_schema = 'public' and table_name = 'signatures' and column_name = 'org_uc') then
+    select count(*) into n from public.signatures;
+    if n > 0 then
+      raise exception 'Stopped, nothing was changed: % signature(s) were collected under the earlier two-letter layout. Please tell the organiser before running this file.', n;
+    end if;
+    alter table public.signatures
+      drop column org_uc, drop column org_tc, drop column uc_version, drop column tc_version;
+    delete from public.content;    -- the two-letter wording; the joint letter is inserted below
+    delete from public.settings;   -- so the defaults below apply
+    delete from public.history;
+    drop table if exists public.orgs;
+    drop function if exists public.admin_save_org(text, text, text, text, text, boolean);
+    drop function if exists public.admin_report(text, text);
+    drop function if exists private.org_counts(text);
+  end if;
+end $$;
+
 -- Lock everything down. No policies = nobody reaches the tables directly;
 -- all access goes through the functions below.
 alter table public.signatures       enable row level security;
 alter table public.signature_images enable row level security;
 alter table public.content          enable row level security;
-alter table public.orgs             enable row level security;
+alter table public.letter           enable row level security;
 alter table public.settings         enable row level security;
 alter table public.history          enable row level security;
 revoke all on table public.signatures, public.signature_images, public.content,
-                    public.orgs, public.settings, public.history
+                    public.letter, public.settings, public.history
   from anon, authenticated;
 revoke all on sequence public.signatures_id_seq, public.history_id_seq from anon, authenticated;
 
@@ -154,7 +179,7 @@ revoke all on sequence public.signatures_id_seq, public.history_id_seq from anon
 -- ---------------------------------------------------------------------
 -- Initial wording and settings (only inserted when missing)
 -- ---------------------------------------------------------------------
-insert into public.orgs (org) values ('uc'), ('tc') on conflict do nothing;
+insert into public.letter (id) values (1) on conflict do nothing;
 
 insert into public.settings (key, value) values
   ('field_programme',    'required'),
@@ -162,71 +187,43 @@ insert into public.settings (key, value) values
   ('field_position',     'optional'),
   ('field_email',        'off'),
   ('field_visa',         'off'),
-  ('deadline',           ''),
-  ('send_date',          ''),
-  ('comments_mode',      'approve'),
+  ('deadline',           ((timestamp '2026-12-15 21:00') at time zone 'Pacific/Auckland')::text),
+  ('send_date',          'tonight, 15 December'),
+  ('comments_mode',      'off'),
   ('comments_in_report', 'yes')
 on conflict do nothing;
 
 insert into public.content (key, value) values
-('title', $txt$A request from UC teaching students about teacher registration$txt$),
-('intro', $txt$Master of Teaching and Learning (MTchgLn) students were told in mid-December that the UC letter we were given for teacher registration will no longer be accepted. Many of us start teaching in late January. This page gathers signatures for two respectful requests: one to the University of Canterbury and one to the Teaching Council. Graduate Diploma and Postgraduate Diploma students are welcome to sign in support.$txt$),
-
-('uc_heading', $txt$University of Canterbury (Te Kaupeka Ako | Faculty of Education)$txt$),
-('uc_requests', $txt$1. Ask the Teaching Council, at Faculty level, to honour the agreed process for the 2026 cohort.
-2. Issue our Part I letter through My eQuals now.
-3. If neither is possible, give every student with a job offer early TEPI615 results and a same-day eligibility to graduate letter.$txt$),
-('uc_letter', $txt$To: Te Kaupeka Ako | Faculty of Education, University of Canterbury
-Attention: Faculty leadership, the MTchgLn programme coordinators and the Academic Services Manager
+('title', $txt$A joint request to UC and the Teaching Council about teacher registration$txt$),
+('intro', $txt$UC and the Teaching Council agreed a pathway that lets Master of Teaching and Learning (MTchgLn) students apply for teacher registration after completing Part I. In mid-December we were told that the UC letter for this pathway is no longer accepted, and we have since received different messages from each organisation. This page gathers signatures for one respectful request to both: please work together so that we can be registered before 27 January 2027, or as early as possible. Graduate Diploma and Postgraduate Diploma students are welcome to sign in support.$txt$),
+('summary', $txt$1. Please work together so that MTchgLn students who have completed Part I can be registered before 27 January 2027, or as early as possible.
+2. We ask for no particular method, and we will provide whatever either of you needs from us.
+3. Please send all affected students one clear written message before the holiday closure.$txt$),
+('letter', $txt$To: Te Kaupeka Ako | Faculty of Education, University of Canterbury
+and Te Ohu Rēhitatanga | Registration Team, Teaching Council of Aotearoa New Zealand
 {DATE}
 
 Tēnā koutou,
 
-We are students in UC's 2026 initial teacher education programmes. Those of us in the Master of Teaching and Learning (MTchgLn) are directly affected by the matter below, and the rest of us sign in support of our classmates.
+We are students in the University of Canterbury's 2026 Master of Teaching and Learning (MTchgLn), joined by classmates in the Graduate Diploma and Postgraduate Diploma who sign in support. We are writing to both of you together, with one request.
 
-First, thank you. We value a programme that prepares us to become registered teachers and to earn a master's degree within one year, and we appreciate the work staff have done since last Friday to raise this issue.
+Our request
+Please work together so that MTchgLn students who have completed Part I can be registered and certificated before 27 January 2027, or as early as possible.
 
-What has happened
-- UC's letter of 8 December 2026 confirms that, under UC's agreement with the Teaching Council, students who complete Part I of the MTchgLn can apply for teacher registration.
-- On 7 December the Council advised in writing that this letter could be provided with our applications. On 9 December a registration officer asked for a certified copy or a My eQuals link. On 11 December an applicant was told that only My eQuals is accepted, and UC was informed that the letter would not be accepted. On 14 December this was confirmed by email.
-- Students at other providers do not appear to face this problem. We understand that AUT graduates were registered in late November on the basis of a completion letter sent as a PDF, and that the University of Waikato makes completion letters for the Master of Teaching and Learning available through My eQuals.
-- MTchgLn results are released on 19 February 2027. Many of us start teaching in late January, and some of us need registration for a visa application.
+We are not asking for any particular method. You know far better than we do what is possible, and we will provide whatever either of you needs from us.
 
-What we respectfully ask of UC
-1. Please ask the Teaching Council, formally and at Faculty level, to honour the agreed process for the 2026 cohort.
-2. Please issue our Part I letter through My eQuals now, so that the Council can verify it in the form it asks for. UC already issues official letters through My eQuals.
-3. If neither is possible, please extend the early release of TEPI615 results to every student with a job offer, and issue eligibility to graduate letters through My eQuals on the day results are released.
+Why we are writing to you together
+- UC and the Council agreed a process under which students who complete Part I of the MTchgLn can apply for registration. UC confirmed this to each of us in a letter dated 8 December 2026, and we applied on that basis.
+- Since then the messages have changed several times. On 7 December we were advised that the UC letter could be provided, on 9 December that a certified copy or a My eQuals link was needed, on 11 December that only My eQuals is accepted, and on 14 December that the letter will not be accepted.
+- As things stand, no route is open to us. The letter is not accepted, and the document UC has advised us to order, a letter of eligibility to graduate, cannot be issued until our final results are released (19 February 2027 for most of us).
+- The Council asks us to arrange our evidence with UC, and UC asks us to take our questions to the Council. We cannot resolve this from the middle.
+- Many of us begin teaching in late January, some of us need registration for a visa application, and our schools have planned their staffing around us.
 
-We know this change reached UC with very little notice. We are asking because UC is the party to the agreement and the voice the Council is most likely to hear. Thank you for your support.
+What would help us most
+1. A conversation between UC and the Council, before the holiday closure, about how students who have completed Part I can be verified and registered in time.
+2. One clear written message to all affected students, ideally from both of you, saying what will happen and what we need to do.
 
-Ngā mihi nui,
-{N} students of the University of Canterbury (names and signatures follow)$txt$),
-
-('tc_heading', $txt$Teaching Council of Aotearoa New Zealand (Registration Team)$txt$),
-('tc_requests', $txt$1. Accept UC's Part I letter for the 2026 cohort, verified with UC, as provider letters from other institutions have been accepted this round.
-2. If My eQuals is essential, confirm in writing that the letter will be accepted once UC issues it there.
-3. Keep our applications open, finish all other checks now, and give all UC applicants one consistent written guide.$txt$),
-('tc_letter', $txt$To: Te Ohu Rēhitatanga | Registration Team, Teaching Council of Aotearoa New Zealand
-{DATE}
-
-Tēnā koutou,
-
-We are students in the University of Canterbury's 2026 initial teacher education programmes. Those of us in the Master of Teaching and Learning (MTchgLn) are directly affected by the matter below, and the rest of us sign in support of our classmates.
-
-First, thank you for the information session you held for us on 5 November, and for your work to protect the integrity of teacher registration. We fully support careful verification.
-
-What has happened
-- UC's MTchgLn is completed in two parts. Under the agreement between UC and the Council, students who complete Part I, which is the coursework of the Postgraduate Diploma in Teaching and Learning, can apply for registration. UC confirmed this for each of us in a letter dated 8 December 2026.
-- On 7 December your team advised in writing that this letter could be provided. On 9 December a registration officer asked for a certified copy or a My eQuals link. On 11 December an applicant was told that only My eQuals is accepted, and UC was informed that the letter would not be accepted. On 14 December this was confirmed by email.
-- Your "Register to teach" web page lists written confirmation from the ITE provider as acceptable evidence. We understand that, in this same registration round, AUT graduates were registered within days on the basis of a completion letter from their provider, without My eQuals.
-- Our final results are released on 19 February 2027. Many of us start teaching in late January, and some of us need registration for a visa application.
-
-What we respectfully ask
-1. Please accept UC's Part I letter for the 2026 cohort, as a certified copy or verified directly with UC, consistent with the provider letters accepted from other institutions this round. Please apply any new requirement from the 2027 cohort.
-2. If My eQuals is essential, please confirm in writing that the same letter will be accepted once UC issues it through My eQuals.
-3. Please keep our applications open, complete all other checks now, and give all UC applicants one consistent written guide.
-
-We applied in good faith on the advice we were given, and our schools are counting on us for the start of Term 1. Thank you for considering this request.
+We are grateful to UC staff for raising this within the Faculty, and to the Council's registration team for looking into it. We know this is a busy time of year for you both, and we thank you for your help.
 
 Ngā mihi nui,
 {N} students of the University of Canterbury (names and signatures follow)$txt$)
@@ -277,7 +274,7 @@ $$;
 
 create or replace function private.nz_long_date(ts timestamptz) returns text
 language sql stable as $$
-  select to_char(ts at time zone 'Pacific/Auckland', 'FMDD Month YYYY')
+  select to_char(ts at time zone 'Pacific/Auckland', 'FMDD FMMonth YYYY')
 $$;
 
 create or replace function private.nz_wall(ts timestamptz) returns text
@@ -327,7 +324,7 @@ language sql as $$
   values (p_target, p_version, p_old, p_new)
 $$;
 
-create or replace function private.org_counts(p_org text) returns jsonb
+create or replace function private.letter_counts() returns jsonb
 language plpgsql stable as $$
 declare
   v_ver int;
@@ -335,13 +332,12 @@ declare
   v_old int;
   v_label text;
 begin
-  select version, private.nz_label(updated_at) into v_ver, v_label from public.orgs where org = p_org;
-  select count(*) filter (where (case p_org when 'uc' then uc_version else tc_version end) = v_ver),
-         count(*) filter (where (case p_org when 'uc' then uc_version else tc_version end) < v_ver)
+  select version, private.nz_label(updated_at) into v_ver, v_label from public.letter where id = 1;
+  select count(*) filter (where letter_version = v_ver),
+         count(*) filter (where letter_version is distinct from v_ver)
     into v_cur, v_old
   from public.signatures
-  where not replaced and not excluded
-    and (case p_org when 'uc' then org_uc else org_tc end);
+  where not replaced and not excluded;
   return jsonb_build_object('version', v_ver, 'updated_label', v_label, 'current', v_cur, 'earlier', v_old);
 end $$;
 
@@ -353,19 +349,22 @@ create or replace function public.public_state() returns jsonb
 language plpgsql security definer set search_path = public, pg_temp as $$
 declare
   v_content  jsonb;
-  v_orgs     jsonb;
+  v_letter   jsonb;
+  v_ver      int;
   v_comments jsonb;
   v_count    int;
   v_deadline timestamptz;
   v_mode     text;
 begin
   select coalesce(jsonb_object_agg(key, value), '{}'::jsonb) into v_content from public.content;
-  select coalesce(jsonb_object_agg(org, jsonb_build_object('version', version, 'updated_label', private.nz_label(updated_at))), '{}'::jsonb)
-    into v_orgs from public.orgs;
-  select count(*) into v_count from public.signatures where not replaced and not excluded;
+  select version, jsonb_build_object('version', version, 'updated_label', private.nz_label(updated_at))
+    into v_ver, v_letter from public.letter where id = 1;
+  -- the count is the number of people on the current version of the letter
+  select count(*) into v_count from public.signatures
+   where not replaced and not excluded and letter_version = v_ver;
   v_deadline := private.deadline();
-  v_mode := coalesce(private.setting('comments_mode'), 'approve');
-  if v_mode not in ('off','approve','immediate') then v_mode := 'approve'; end if;
+  v_mode := coalesce(private.setting('comments_mode'), 'off');
+  if v_mode not in ('off','approve','immediate') then v_mode := 'off'; end if;
 
   if v_mode = 'off' then
     v_comments := '[]'::jsonb;
@@ -376,7 +375,7 @@ begin
       into v_comments
       from public.signatures
      where not replaced and not excluded and comment_status = 'approved'
-       and coalesce(comment, '') <> '';
+       and coalesce(comment, '') <> '' and letter_version = v_ver;
   end if;
 
   return jsonb_build_object(
@@ -393,7 +392,7 @@ begin
       'comments_mode',     v_mode,
       'send_date',         coalesce(private.setting('send_date'), '')),
     'content', v_content,
-    'orgs', v_orgs,
+    'letter', v_letter,
     'comments', v_comments);
 end $$;
 
@@ -407,8 +406,8 @@ language plpgsql security definer set search_path = public, pg_temp as $$
 declare
   v_name text; v_key text; v_programme text; v_endorsement text; v_position text;
   v_email text; v_visa boolean; v_comment text; v_comment_status text;
-  v_org_uc boolean; v_org_tc boolean; v_png bytea; v_b64 text;
-  v_uc_ver int; v_tc_ver int; v_id bigint; v_total int;
+  v_png bytea; v_b64 text;
+  v_ver int; v_id bigint; v_total int;
   m_email text; m_visa text; m_comments text;
   v_deadline timestamptz; v_w int; v_h int; v_old_comment text; v_old_status text;
 begin
@@ -421,10 +420,6 @@ begin
   if v_total >= 5000 then raise exception 'full'; end if;
 
   if coalesce((p->>'consent')::boolean, false) is not true then raise exception 'consent'; end if;
-
-  v_org_uc := coalesce((p->>'org_uc')::boolean, false);
-  v_org_tc := coalesce((p->>'org_tc')::boolean, false);
-  if not (v_org_uc or v_org_tc) then raise exception 'org'; end if;
 
   v_name := private.squish(p->>'name');
   if v_name = '' or length(v_name) > 100 then raise exception 'name'; end if;
@@ -453,7 +448,7 @@ begin
   m_visa := private.field_mode('field_visa');
   v_visa := case when m_visa = 'on' then coalesce((p->>'visa')::boolean, false) else null end;
 
-  m_comments := coalesce(private.setting('comments_mode'), 'approve');
+  m_comments := coalesce(private.setting('comments_mode'), 'off');
   if m_comments = 'off' then
     v_comment := null; v_comment_status := null;
   else
@@ -478,8 +473,7 @@ begin
   v_h := (get_byte(v_png, 20) << 24) | (get_byte(v_png, 21) << 16) | (get_byte(v_png, 22) << 8) | get_byte(v_png, 23);
   if v_w < 1 or v_h < 1 or v_w > 600 or v_h > 600 then raise exception 'signature'; end if;
 
-  if v_org_uc then select version into v_uc_ver from public.orgs where org = 'uc'; end if;
-  if v_org_tc then select version into v_tc_ver from public.orgs where org = 'tc'; end if;
+  select version into v_ver from public.letter where id = 1;
 
   -- one entry per person: the earlier entry is marked replaced.
   -- If the new entry has no comment, the earlier entry's comment (and its status) carries over,
@@ -497,10 +491,10 @@ begin
 
   insert into public.signatures
     (name, name_key, programme, endorsement, teaching_position, email, visa, comment, comment_status,
-     org_uc, org_tc, uc_version, tc_version)
+     letter_version)
   values
     (v_name, v_key, v_programme, v_endorsement, v_position, v_email, v_visa, v_comment, v_comment_status,
-     v_org_uc, v_org_tc, v_uc_ver, v_tc_ver)
+     v_ver)
   returning id into v_id;
 
   insert into public.signature_images (signature_id, png) values (v_id, v_png);
@@ -528,7 +522,7 @@ begin
     'field_position',    private.field_mode('field_position'),
     'field_email',       private.field_mode('field_email'),
     'field_visa',        private.field_mode('field_visa'),
-    'comments_mode',     case when coalesce(private.setting('comments_mode'),'') in ('off','approve','immediate') then private.setting('comments_mode') else 'approve' end,
+    'comments_mode',     case when coalesce(private.setting('comments_mode'),'') in ('off','approve','immediate') then private.setting('comments_mode') else 'off' end,
     'comments_in_report', case when coalesce(private.setting('comments_in_report'),'') = 'no' then 'no' else 'yes' end,
     'send_date',         coalesce(private.setting('send_date'), ''),
     'deadline_nz',       case when v_deadline is null then '' else private.nz_wall(v_deadline) end,
@@ -537,7 +531,7 @@ begin
   select coalesce(jsonb_object_agg(key, value), '{}'::jsonb) into v_content from public.content;
 
   select jsonb_build_object(
-      'total',       count(*) filter (where not replaced and not excluded),
+      'total',       count(*) filter (where not replaced and not excluded and letter_version = (select version from public.letter where id = 1)),
       'rows',        count(*),
       'excluded',    count(*) filter (where excluded and not replaced),
       'replaced',    count(*) filter (where replaced),
@@ -567,7 +561,7 @@ begin
   return jsonb_build_object(
     'settings', v_settings,
     'content',  v_content,
-    'orgs',     jsonb_build_object('uc', private.org_counts('uc'), 'tc', private.org_counts('tc')),
+    'letter',   private.letter_counts(),
     'counts',   v_counts,
     'comments', v_comments,
     'history',  v_history,
@@ -597,18 +591,16 @@ begin
 end $$;
 
 
-create or replace function public.admin_save_org(p_secret text, p_org text, p_heading text, p_requests text, p_letter text, p_bump boolean) returns jsonb
+create or replace function public.admin_save_letter(p_secret text, p_summary text, p_letter text, p_bump boolean) returns jsonb
 language plpgsql security definer set search_path = public, pg_temp as $$
 declare
   v_old jsonb; v_new jsonb; v_ver int; v_lines text[]; l text; n int := 0;
-  v_requests text; v_letter text;
+  v_summary text; v_letter text;
 begin
   perform private.require_admin(p_secret);
-  if p_org not in ('uc','tc') then raise exception 'org'; end if;
-  if private.squish(p_heading) = '' or length(p_heading) > 160 then raise exception 'heading'; end if;
 
-  v_requests := trim(replace(coalesce(p_requests, ''), E'\r', ''));
-  v_lines := regexp_split_to_array(v_requests, E'\n');
+  v_summary := trim(replace(coalesce(p_summary, ''), E'\r', ''));
+  v_lines := regexp_split_to_array(v_summary, E'\n');
   foreach l in array v_lines loop
     if trim(l) <> '' then
       n := n + 1;
@@ -621,27 +613,24 @@ begin
   v_letter := trim(replace(coalesce(p_letter, ''), E'\r', ''));
   if v_letter = '' or length(v_letter) > 20000 then raise exception 'letter'; end if;
 
-  select jsonb_build_object('heading',  max(value) filter (where key = p_org || '_heading'),
-                            'requests', max(value) filter (where key = p_org || '_requests'),
-                            'letter',   max(value) filter (where key = p_org || '_letter'))
-    into v_old from public.content
-   where key in (p_org || '_heading', p_org || '_requests', p_org || '_letter');
+  select jsonb_build_object('summary', max(value) filter (where key = 'summary'),
+                            'letter',  max(value) filter (where key = 'letter'))
+    into v_old from public.content where key in ('summary', 'letter');
 
   insert into public.content (key, value, updated_at) values
-    (p_org || '_heading',  private.squish(p_heading), now()),
-    (p_org || '_requests', v_requests, now()),
-    (p_org || '_letter',   v_letter, now())
+    ('summary', v_summary, now()),
+    ('letter',  v_letter, now())
   on conflict (key) do update set value = excluded.value, updated_at = now();
 
   if coalesce(p_bump, false) then
-    update public.orgs set version = version + 1, updated_at = now() where org = p_org returning version into v_ver;
+    update public.letter set version = version + 1, updated_at = now() where id = 1 returning version into v_ver;
   else
-    update public.orgs set updated_at = now() where org = p_org returning version into v_ver;
+    update public.letter set updated_at = now() where id = 1 returning version into v_ver;
   end if;
 
-  v_new := jsonb_build_object('heading', private.squish(p_heading), 'requests', v_requests, 'letter', v_letter,
+  v_new := jsonb_build_object('summary', v_summary, 'letter', v_letter,
                               'change', case when coalesce(p_bump,false) then 'requests changed' else 'wording only' end);
-  perform private.record_history(p_org, v_ver, v_old::text, v_new::text);
+  perform private.record_history('letter', v_ver, v_old::text, v_new::text);
   return jsonb_build_object('ok', true, 'version', v_ver, 'updated_label', private.nz_label(now()));
 end $$;
 
@@ -725,79 +714,60 @@ begin
 end $$;
 
 
-create or replace function public.admin_report(p_secret text, p_org text) returns jsonb
+create or replace function public.admin_report(p_secret text) returns jsonb
 language plpgsql security definer set search_path = public, pg_temp as $$
 declare
-  v_ver int; v_rows jsonb; v_earlier int; v_comments jsonb; v_email_on boolean;
+  v_ver int; v_rows jsonb; v_earlier int; v_comments jsonb;
   v_visa_total int; v_first text; v_last text; v_count int;
 begin
   perform private.require_admin(p_secret);
-  if p_org not in ('uc','tc') then raise exception 'org'; end if;
-  select version into v_ver from public.orgs where org = p_org;
-  v_email_on := (p_org = 'uc' and private.field_mode('field_email') <> 'off');
+  select version into v_ver from public.letter where id = 1;
 
+  -- only current entries on the current version: replaced, excluded and earlier-version rows are left out
   select coalesce(jsonb_agg(jsonb_build_object(
            'name', s.name, 'programme', s.programme, 'endorsement', s.endorsement,
            'position', s.teaching_position,
-           'email', case when v_email_on then s.email else null end,
            'signed', private.nz_date(s.created_at),
            'png', replace(encode(i.png, 'base64'), E'\n', '')) order by lower(s.name), s.created_at), '[]'::jsonb),
          count(*),
          count(*) filter (where s.visa),
-         min(private.nz_date(s.created_at)) , max(private.nz_date(s.created_at))
+         private.nz_date(min(s.created_at)), private.nz_date(max(s.created_at))
     into v_rows, v_count, v_visa_total, v_first, v_last
     from public.signatures s
     join public.signature_images i on i.signature_id = s.id
-   where not s.replaced and not s.excluded
-     and ((p_org = 'uc' and s.org_uc and s.uc_version = v_ver)
-       or (p_org = 'tc' and s.org_tc and s.tc_version = v_ver));
-
-  -- min/max of a text date is not chronological; redo properly
-  select private.nz_date(min(s.created_at)), private.nz_date(max(s.created_at))
-    into v_first, v_last
-    from public.signatures s
-   where not s.replaced and not s.excluded
-     and ((p_org = 'uc' and s.org_uc and s.uc_version = v_ver)
-       or (p_org = 'tc' and s.org_tc and s.tc_version = v_ver));
+   where not s.replaced and not s.excluded and s.letter_version = v_ver;
 
   select count(*) into v_earlier
     from public.signatures s
-   where not s.replaced and not s.excluded
-     and ((p_org = 'uc' and s.org_uc and s.uc_version < v_ver)
-       or (p_org = 'tc' and s.org_tc and s.tc_version < v_ver));
+   where not s.replaced and not s.excluded and s.letter_version is distinct from v_ver;
 
-  if coalesce(private.setting('comments_in_report'), 'yes') <> 'no' and coalesce(private.setting('comments_mode'), 'approve') <> 'off' then
+  if coalesce(private.setting('comments_in_report'), 'yes') <> 'no' and coalesce(private.setting('comments_mode'), 'off') <> 'off' then
     select coalesce(jsonb_agg(jsonb_build_object('programme', s.programme, 'endorsement', s.endorsement, 'comment', s.comment) order by s.created_at), '[]'::jsonb)
       into v_comments
       from public.signatures s
      where not s.replaced and not s.excluded and s.comment_status = 'approved' and coalesce(s.comment, '') <> ''
-       and ((p_org = 'uc' and s.org_uc and s.uc_version = v_ver)
-         or (p_org = 'tc' and s.org_tc and s.tc_version = v_ver));
+       and s.letter_version = v_ver;
   else
     v_comments := '[]'::jsonb;
   end if;
 
   return jsonb_build_object(
-    'org', p_org,
     'version', v_ver,
-    'heading', (select value from public.content where key = p_org || '_heading'),
-    'letter',  (select value from public.content where key = p_org || '_letter'),
+    'letter',  (select value from public.content where key = 'letter'),
     'count', v_count,
     'earlier', v_earlier,
     'first_signed', v_first,
     'last_signed', v_last,
     'visa_total', v_visa_total,
-    'email_column', v_email_on,
     'rows', v_rows,
     'comments', v_comments,
     'settings', jsonb_build_object(
       'field_programme',   private.field_mode('field_programme'),
       'field_endorsement', private.field_mode('field_endorsement'),
       'field_position',    private.field_mode('field_position'),
-      'field_email',       private.field_mode('field_email'),
-      'field_visa',        private.field_mode('field_visa'),
-      'send_date',         coalesce(private.setting('send_date'), '')),
-    'today_nz', private.nz_long_date(now()));
+      'field_visa',        private.field_mode('field_visa')),
+    'today_nz', private.nz_long_date(now()),
+    'today_short', private.nz_date(now()));
 end $$;
 
 
@@ -808,20 +778,20 @@ revoke all on function public.public_state()                                    
 revoke all on function public.submit_signature(jsonb)                               from public;
 revoke all on function public.admin_overview(text)                                  from public;
 revoke all on function public.admin_save_intro(text, text, text)                    from public;
-revoke all on function public.admin_save_org(text, text, text, text, text, boolean) from public;
+revoke all on function public.admin_save_letter(text, text, text, boolean)          from public;
 revoke all on function public.admin_save_settings(text, jsonb)                      from public;
 revoke all on function public.admin_delete_field_values(text, text)                 from public;
 revoke all on function public.admin_set_comment(text, bigint, text)                 from public;
-revoke all on function public.admin_report(text, text)                              from public;
+revoke all on function public.admin_report(text)                                    from public;
 
 grant execute on function public.public_state()                                        to anon, authenticated, service_role;
 grant execute on function public.submit_signature(jsonb)                               to anon, authenticated, service_role;
 grant execute on function public.admin_overview(text)                                  to anon, authenticated, service_role;
 grant execute on function public.admin_save_intro(text, text, text)                    to anon, authenticated, service_role;
-grant execute on function public.admin_save_org(text, text, text, text, text, boolean) to anon, authenticated, service_role;
+grant execute on function public.admin_save_letter(text, text, text, boolean)          to anon, authenticated, service_role;
 grant execute on function public.admin_save_settings(text, jsonb)                      to anon, authenticated, service_role;
 grant execute on function public.admin_delete_field_values(text, text)                 to anon, authenticated, service_role;
 grant execute on function public.admin_set_comment(text, bigint, text)                 to anon, authenticated, service_role;
-grant execute on function public.admin_report(text, text)                              to anon, authenticated, service_role;
+grant execute on function public.admin_report(text)                                    to anon, authenticated, service_role;
 
 -- Done. Open the site's admin page and log in with the secret from STEP 1.

@@ -21,7 +21,7 @@
     if (!el) return;
     el.textContent = msg || '';
     el.hidden = !msg;
-    var input = key === 'org' ? null : document.getElementById(key);
+    var input = document.getElementById(key);
     if (input) { if (msg) input.setAttribute('aria-invalid', 'true'); else input.removeAttribute('aria-invalid'); }
   }
   function clearErrors() {
@@ -35,12 +35,9 @@
     $('#intro').innerHTML = renderBlocks(c.intro || '');
     $('#count').textContent = String(S.count);
     $('#count-word').textContent = S.count === 1 ? 'student has signed' : 'students have signed';
-    ['uc', 'tc'].forEach(function (org) {
-      if (c[org + '_heading']) $('#' + org + '_heading').textContent = c[org + '_heading'];
-      $('#' + org + '_requests').innerHTML = renderBlocks(c[org + '_requests'] || '');
-      var v = (S.orgs && S.orgs[org]) || {};
-      $('#' + org + '_version').textContent = 'Version ' + (v.version || 1) + (v.updated_label ? ', updated ' + v.updated_label : '');
-    });
+    $('#summary').innerHTML = renderBlocks(c.summary || '');
+    var v = S.letter || {};
+    $('#version').textContent = 'Version ' + (v.version || 1) + (v.updated_label ? ', updated ' + v.updated_label : '');
     ['programme', 'endorsement', 'position', 'email'].forEach(function (f) {
       var m = mode(f), wrap = $('[data-field="' + f + '"]');
       wrap.hidden = m === 'off';
@@ -65,18 +62,17 @@
 
   // modals
   document.addEventListener('click', function (e) {
-    var b = e.target.closest ? e.target.closest('[data-letter],[data-modal]') : null;
+    var b = e.target.closest ? e.target.closest('[data-modal]') : null;
     if (!b) return;
     e.preventDefault();
-    if (b.getAttribute('data-letter')) openLetter(b.getAttribute('data-letter'));
+    if (b.getAttribute('data-modal') === 'letter') openLetter();
     else if (b.getAttribute('data-modal') === 'privacy') openModal('Privacy notice', A.privacyHtml(S ? S.settings : {}));
     else if (b.getAttribute('data-modal') === 'comments') openComments();
   });
-  function openLetter(org) {
+  function openLetter() {
     if (!S) return;
-    var date = (S.settings.send_date || '').trim() || S.today_nz || '';
-    var text = fillPlaceholders(S.content[org + '_letter'] || '', date, S.count);
-    openModal(S.content[org + '_heading'] || '', '<div class="letter">' + renderBlocks(text) + '</div>');
+    var text = fillPlaceholders(S.content.letter || '', S.today_nz || '', S.count);
+    openModal('The full letter', '<div class="letter">' + renderBlocks(text) + '</div>');
   }
   function openComments() {
     var list = (S && S.comments) || [];
@@ -89,9 +85,6 @@
     openModal('Comments from students (' + list.length + ')', html);
   }
 
-  $$('.org input[type=checkbox]').forEach(function (cb) {
-    cb.addEventListener('change', function () { cb.closest('.org').classList.toggle('is-checked', cb.checked); setErr('org', ''); });
-  });
   $('#comment').addEventListener('input', function (e) { $('#comment-count').textContent = String(e.target.value.length); });
   $$('#form input, #form select, #form textarea').forEach(function (el) {
     el.addEventListener('input', function () { setErr(el.id, ''); });
@@ -102,8 +95,6 @@
 
   function validate() {
     var errs = [];
-    var orgUc = $('#org_uc').checked, orgTc = $('#org_tc').checked;
-    if (!orgUc && !orgTc) errs.push(['org', 'Please tick at least one organisation.']);
     var name = $('#name').value.replace(/\s+/g, ' ').trim();
     if (!name) errs.push(['name', 'Please enter your full name.']);
     else if (name.length > 100) errs.push(['name', 'Please use 100 characters or fewer.']);
@@ -132,7 +123,6 @@
         email: email,
         visa: mode('visa') === 'on' ? $('#visa').checked : false,
         comment: comment,
-        org_uc: orgUc, org_tc: orgTc,
         consent: $('#consent').checked,
         signature: signature || '',
         website: $('#website').value
@@ -141,7 +131,7 @@
   }
 
   function focusError(key) {
-    var el = key === 'org' ? $('#org_uc') : key === 'signature' ? $('#signpad .sp-box') : key === 'form' ? $('#submit') : document.getElementById(key);
+    var el = key === 'signature' ? $('#signpad .sp-box') : key === 'form' ? $('#submit') : document.getElementById(key);
     var target = el || document.getElementById('err-' + key);
     if (!target) return;
     try { target.scrollIntoView({ block: 'center', behavior: 'smooth' }); } catch (e) { target.scrollIntoView(); }
@@ -151,7 +141,7 @@
   var SERVER_MSG = {
     name: 'Please enter your full name.', programme: 'Please choose your programme.', endorsement: 'Please choose your endorsement.',
     position: 'Please choose an option.', email: 'Please use your @uclive.ac.nz address.', comment: 'Please keep your comment under 300 characters.',
-    signature: 'Please sign in the box and tap Done.', consent: 'Please tick the box to agree.', org: 'Please tick at least one organisation.'
+    signature: 'Please sign in the box and tap Done.', consent: 'Please tick the box to agree.'
   };
 
   $('#form').addEventListener('submit', function (e) {
@@ -178,7 +168,7 @@
     var send = ((S && S.settings && S.settings.send_date) || '').trim();
     var email = (C.ORGANISER_EMAIL || '').trim();
     $('#thanks-text').innerHTML = 'Thank you, <strong>' + esc(first) + '</strong>. Your signature has been recorded. ' +
-      'The organiser will send the letter(s) by email' + (send ? ' on ' + esc(send) : ' shortly') + '. ' +
+      'The organiser will send the letter to UC and the Teaching Council ' + (send ? esc(send) : 'shortly') + '. ' +
       'To change or remove your entry, ' + (email ? 'email <a href="mailto:' + esc(email) + '">' + esc(email) + '</a>' : 'contact the organiser') + '. ' +
       'Please share this page with other UC teaching students.';
     $('#form').hidden = true;

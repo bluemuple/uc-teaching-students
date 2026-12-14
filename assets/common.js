@@ -39,7 +39,12 @@
     return out.map(function (b, i) {
       if (b.type === 'p') {
         var next = out[i + 1];
-        var lead = b.lines.length === 1 && next && next.type !== 'p' && b.lines[0].length < 80 && !/[.:,;!?]$/.test(b.lines[0]);
+        var first = b.lines[0], heading = first.length < 80 && !/[.:,;!?]$/.test(first);
+        var lead = b.lines.length === 1 && next && next.type !== 'p' && heading;
+        // a short heading line directly above its paragraph ("Our request")
+        if (b.lines.length > 1 && heading && first.length <= 40 && first.indexOf(':') < 0) {
+          return '<p class="lead">' + esc(first) + '</p><p>' + b.lines.slice(1).map(esc).join('<br>') + '</p>';
+        }
         return '<p' + (lead ? ' class="lead"' : '') + '>' + b.lines.map(esc).join('<br>') + '</p>';
       }
       var start = b.type === 'ol' && b.start && b.start !== 1 ? ' start="' + b.start + '"' : '';
@@ -156,24 +161,24 @@
     items.push('your drawn signature and the time you signed');
     var who = C.ORGANISER_NAME + (C.ORGANISER_EMAIL ? ' (' + C.ORGANISER_EMAIL + ')' : '');
     var details = isOn(s, 'field_programme') || isOn(s, 'field_endorsement') || isOn(s, 'field_position');
-    var receives = 'each organisation you tick receives your name, ' + (details ? 'the programme details you give and your signature.' : 'and your signature.');
+    var receives = 'the University of Canterbury and the Teaching Council receive your name, ' + (details ? 'the programme details you give and your signature.' : 'and your signature.');
     receives = receives.replace('your name, and', 'your name and');
-    if (isOn(s, 'field_email')) receives += ' Your UC email is sent to the University of Canterbury only.';
+    if (isOn(s, 'field_email')) receives += ' Your UC email is used only to keep one entry per person and is not included in the letter.';
     if (isOn(s, 'field_visa')) receives += ' The visa tick is only ever reported as a total.';
     receives += ' Names and signatures are never published on this website.';
     var comments = '';
     if (s.comments_mode && s.comments_mode !== 'off') {
-      comments = '<p><strong>Comments:</strong> if you add a comment, it may be shown on this page and included in the letters without your name' +
+      comments = '<p><strong>Comments:</strong> if you add a comment, it may be shown on this page and included with the letter without your name' +
         (s.comments_mode === 'approve' ? ', after the organiser has reviewed it' : '') + '.</p>';
     }
     return '<p><strong>Who collects this:</strong> ' + esc(who) + '.</p>' +
       '<p><strong>What is collected:</strong> ' + esc(items.join(', ')) + '.</p>' +
-      '<p><strong>Why:</strong> to present this collective request to the organisation(s) you tick.</p>' +
+      '<p><strong>Why:</strong> to present this collective request to the University of Canterbury and the Teaching Council.</p>' +
       '<p><strong>Who receives it:</strong> ' + esc(receives) + '</p>' +
       comments +
       '<p><strong>If the requests change:</strong> your signature applies only to the version you signed. If the requests are changed, you will be asked to sign again before your name is sent.</p>' +
       '<p><strong>Where it is kept:</strong> in a private database that only the organiser can open. It will be deleted by ' + esc(C.DELETE_BY) + '.</p>' +
-      '<p><strong>Your choices:</strong> signing is voluntary. You can ask to see, correct or remove your entry at any time by contacting the organiser. Entries removed before a letter is sent will not appear in it.</p>';
+      '<p><strong>Your choices:</strong> signing is voluntary. You can ask to see, correct or remove your entry at any time by contacting the organiser. Entries removed before the letter is sent will not appear in it.</p>';
   }
 
   window.App = { C: C, esc: esc, renderBlocks: renderBlocks, fillPlaceholders: fillPlaceholders, rpc: rpc, ApiError: ApiError,

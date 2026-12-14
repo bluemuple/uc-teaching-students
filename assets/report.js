@@ -1,23 +1,25 @@
-/* Printable report (A4). Needs the admin secret; reuses the admin page's login. */
+/* Printable report (A4): the joint letter, a summary box, then names and signatures.
+   Needs the admin secret; reuses the admin page's login. The same PDF goes to both organisations. */
 (function () {
   'use strict';
   var A = window.App, esc = A.esc, renderBlocks = A.renderBlocks, fillPlaceholders = A.fillPlaceholders, rpc = A.rpc, FIELDS = A.FIELDS;
   function $(s) { return document.querySelector(s); }
   var KEY = 'ucr_admin_secret';
-  var org = new URLSearchParams(location.search).get('org');
-  var ORG_NAMES = { uc: 'University of Canterbury', tc: 'Teaching Council of Aotearoa New Zealand' };
   var MT = 'Master of Teaching and Learning';
   var JAN = 'Yes, I start in January 2027';
+  // Signature images are redrawn at this size before they go into the page, so that a long
+  // list stays light in the print preview and the saved PDF stays small.
+  var SIG_W = 360, SIG_H = 130;
 
-  $('#print').addEventListener('click', function () { window.print(); });
-  if (!ORG_NAMES[org]) { $('#msg').textContent = 'Add ?org=uc or ?org=tc to the address.'; return; }
+  var printBtn = $('#print');
+  printBtn.addEventListener('click', function () { window.print(); });
 
   var secret = sessionStorage.getItem(KEY) || '';
   $('#login-form').addEventListener('submit', function (e) { e.preventDefault(); secret = $('#secret').value; load(); });
 
   function load() {
     $('#msg').textContent = 'Loading…';
-    rpc('admin_report', { p_secret: secret, p_org: org }).then(function (d) {
+    rpc('admin_report', { p_secret: secret }).then(function (d) {
       sessionStorage.setItem(KEY, secret);
       $('#login').hidden = true; $('#msg').textContent = '';
       render(d);
@@ -32,27 +34,70 @@
   function tally(rows, k) { return rows.reduce(function (m, r) { var v = r[k] || 'Not given'; m[v] = (m[v] || 0) + 1; return m; }, {}); }
   function plural(n, w) { return n + ' ' + w + (n === 1 ? '' : 's'); }
 
+  function shrink(b64) {
+    var src = 'data:image/png;base64,' + b64;
+    return new Promise(function (resolve) {
+      var img = new Image();
+      img.onload = function () {
+        try {
+          var k = Math.min(1, SIG_W / img.naturalWidth, SIG_H / img.naturalHeight);
+          if (k >= 1 && b64.length < 12000) return resolve(src);
+          var c = document.createElement('canvas');
+          c.width = Math.max(1, Math.round(img.naturalWidth * k));
+          c.height = Math.max(1, Math.round(img.naturalHeight * k));
+          var ctx = c.getContext('2d');
+          ctx.imageSmoothingQuality = 'high';
+          ctx.drawImage(img, 0, 0, c.width, c.height);
+          resolve(c.toDataURL('image/png'));
+        } catch (e) { resolve(src); }
+      };
+      img.onerror = function () { resolve(src); };
+      img.src = src;
+    });
+  }
+
+  function fillSignatures(rows) {
+    var imgs = Array.prototype.slice.call(document.querySelectorAll('.c-sig img'));
+    var i = 0;
+    printBtn.disabled = true;
+    function step() {
+      if (i >= imgs.length) { printBtn.disabled = false; $('#msg').textContent = ''; document.body.setAttribute('data-ready', '1'); return; }
+      var img = imgs[i], row = rows[Number(img.getAttribute('data-i'))];
+      return shrink(row.png).then(function (url) {
+        img.src = url; row.png = null; i++;
+        if (i % 10 === 0) $('#msg').textContent = 'Preparing signatures… ' + i + '/' + imgs.length;
+        return step();
+      });
+    }
+    return step();
+  }
+
   function render(d) {
     var s = d.settings || {};
     function on(k) { return s[k] && s[k] !== 'off'; }
-    var date = (s.send_date || '').trim() || d.today_nz;
     var n = d.count, rows = d.rows || [];
-    document.title = 'Request to the ' + ORG_NAMES[org] + ' - ' + plural(n, 'signature') + ' (v' + d.version + ')';
+    rows.forEach(function (r, idx) { r._i = idx; });
+    // the browser offers this as the file name when saving as PDF
+    document.title = 'Joint letter from UC students - ' + (d.today_short || d.today_nz);
 
-    $('#letter').innerHTML = renderBlocks(fillPlaceholders(d.letter || '', date, n));
+    $('#letter').innerHTML = renderBlocks(fillPlaceholders(d.letter || '', d.today_nz, n));
 
-    var items = ['<li><strong>' + plural(n, 'signature') + '</strong> on version ' + d.version + ' of this letter' +
+    var mt = rows.filter(function (r) { return r.programme === MT; }), others = rows.filter(function (r) { return r.programme !== MT; });
+    var items = ['<li><strong>' + plural(n, 'student') + '</strong> ' + (n === 1 ? 'has' : 'have') + ' signed this letter' +
       (d.first_signed ? (d.first_signed === d.last_signed ? ' (signed on ' + esc(d.first_signed) + ')' : ' (signed between ' + esc(d.first_signed) + ' and ' + esc(d.last_signed) + ')') : '') + '</li>'];
     if (on('field_programme')) {
+      items.push('<li>Master of Teaching and Learning (MTchgLn) students, directly affected: <strong>' + mt.length + '</strong> · signing in support: <strong>' + others.length + '</strong></li>');
       var tp = tally(rows, 'programme');
-      items.push('<li>By programme: ' + FIELDS.programme.options.filter(function (o) { return tp[o]; }).map(function (o) { return esc(o) + ' <strong>' + tp[o] + '</strong>'; }).join(' · ') + (tp['Not given'] ? ' · Not given <strong>' + tp['Not given'] + '</strong>' : '') + '</li>');
-      items.push('<li>Directly affected (MTchgLn): <strong>' + rows.filter(function (r) { return r.programme === MT; }).length + '</strong> · In support: <strong>' + rows.filter(function (r) { return r.programme !== MT; }).length + '</strong></li>');
+      items.push('<li>By programme: ' + (FIELDS.programme.options.filter(function (o) { return tp[o]; }).map(function (o) { return esc(o) + ' <strong>' + tp[o] + '</strong>'; }).concat(tp['Not given'] ? ['Not given <strong>' + tp['Not given'] + '</strong>'] : []).join(' · ') || '–') + '</li>');
     }
     if (on('field_endorsement')) {
       var te = tally(rows, 'endorsement');
-      items.push('<li>By endorsement: ' + FIELDS.endorsement.options.filter(function (o) { return te[o]; }).map(function (o) { return esc(o) + ' <strong>' + te[o] + '</strong>'; }).join(' · ') + (te['Not given'] ? ' · Not given <strong>' + te['Not given'] + '</strong>' : '') + '</li>');
+      items.push('<li>By endorsement: ' + (FIELDS.endorsement.options.filter(function (o) { return te[o]; }).map(function (o) { return esc(o) + ' <strong>' + te[o] + '</strong>'; }).concat(te['Not given'] ? ['Not given <strong>' + te['Not given'] + '</strong>'] : []).join(' · ') || '–') + '</li>');
     }
-    if (on('field_position')) items.push('<li>Starting a teaching position in January 2027: <strong>' + rows.filter(function (r) { return r.position === JAN; }).length + '</strong></li>');
+    var answered = rows.filter(function (r) { return r.position; }).length;
+    if (on('field_position') && answered) {
+      items.push('<li>Starting a teaching position in January 2027: <strong>' + rows.filter(function (r) { return r.position === JAN; }).length + '</strong> (of ' + answered + ' who answered this question)</li>');
+    }
     if (s.field_visa === 'on') items.push('<li>Visa application depends on registration: <strong>' + d.visa_total + '</strong> (reported as a total only)</li>');
     $('#summary').innerHTML = '<ul>' + items.join('') + '</ul>';
 
@@ -60,15 +105,13 @@
     if (on('field_programme')) cols.push(['programme', 'Programme']);
     if (on('field_endorsement')) cols.push(['endorsement', 'Endorsement']);
     if (on('field_position')) cols.push(['position', 'Teaching position']);
-    if (d.email_column) cols.push(['email', 'UC email']);
     cols.push(['sig', 'Signature'], ['signed', 'Date signed']);
 
     var groups = on('field_programme')
-      ? [['Directly affected — Master of Teaching and Learning', rows.filter(function (r) { return r.programme === MT; })],
-         ['In support', rows.filter(function (r) { return r.programme !== MT; })]].filter(function (g) { return g[1].length; })
+      ? [['Directly affected: Master of Teaching and Learning (MTchgLn)', mt], ['In support', others]].filter(function (g) { return g[1].length; })
       : [['Signatures', rows]];
     var i = 0;
-    $('#sub').textContent = 'Request to the ' + ORG_NAMES[org] + ' · version ' + d.version + ' · ' + plural(n, 'signature') + ' · prepared ' + date;
+    $('#sub').textContent = 'Joint letter to the University of Canterbury and the Teaching Council · ' + plural(n, 'signature') + ' · prepared ' + d.today_nz;
     $('#tables').innerHTML = groups.length ? groups.map(function (g) {
       return '<h2 class="group">' + esc(g[0]) + ' (' + g[1].length + ')</h2><table class="sigs"><thead><tr>' +
         cols.map(function (c) { return '<th class="c-' + c[0] + '" scope="col">' + esc(c[1]) + '</th>'; }).join('') + '</tr></thead><tbody>' +
@@ -77,11 +120,11 @@
           return '<tr>' + cols.map(function (c) {
             var k = c[0];
             if (k === 'no') return '<td class="c-no">' + i + '</td>';
-            if (k === 'sig') return '<td class="c-sig"><img src="data:image/png;base64,' + r.png + '" alt="Signature of ' + esc(r.name) + '"></td>';
+            if (k === 'sig') return '<td class="c-sig"><img data-i="' + r._i + '" alt="Signature of ' + esc(r.name) + '"></td>';
             return '<td class="c-' + k + '">' + esc(r[k] || '') + '</td>';
           }).join('') + '</tr>';
         }).join('') + '</tbody></table>';
-    }).join('') : '<p>No signatures on the current version yet.</p>';
+    }).join('') : '<p>No signatures yet.</p>';
 
     $('#earlier').textContent = d.earlier
       ? d.earlier + ' further student' + (d.earlier === 1 ? '' : 's') + ' signed an earlier version of this letter and ' + (d.earlier === 1 ? 'has' : 'have') + ' been asked to re-confirm.'
@@ -90,9 +133,10 @@
     var cm = d.comments || [];
     $('#comments').innerHTML = cm.length
       ? '<h2 class="group">In students’ own words</h2><p class="sub">Comments left by signatories, shown without names.</p><ul class="quotes">' +
-        cm.map(function (c) { return '<li><p>“' + esc(c.comment) + '”</p><p class="who">— ' + esc([c.programme, c.endorsement].filter(Boolean).join(', ') || 'UC teaching student') + '</p></li>'; }).join('') + '</ul>'
+        cm.map(function (c) { return '<li><p>“' + esc(c.comment) + '”</p><p class="who">' + esc([c.programme, c.endorsement].filter(Boolean).join(', ') || 'UC teaching student') + '</p></li>'; }).join('') + '</ul>'
       : '';
     $('#report').hidden = false;
+    fillSignatures(rows);
   }
 
   if (secret) load(); else { $('#login').hidden = false; $('#msg').textContent = ''; }

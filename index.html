@@ -3,14 +3,14 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<title>A request from UC teaching students about teacher registration</title>
-<meta name="description" content="UC teaching students' collective request about teacher registration. Read the requests and add your signature.">
+<title>A joint request to UC and the Teaching Council about teacher registration</title>
+<meta name="description" content="A joint letter from UC teaching students to the University of Canterbury and the Teaching Council about teacher registration. Read it and add your signature.">
 <link rel="stylesheet" href="assets/style.css">
 </head>
 <body>
 <header class="top">
   <div class="wrap">
-    <h1 id="title">A request from UC teaching students about teacher registration</h1>
+    <h1 id="title">A joint request to UC and the Teaching Council about teacher registration</h1>
     <div class="intro" id="intro"></div>
     <p class="pill" aria-live="polite"><strong id="count">–</strong> <span id="count-word">students have signed</span></p>
   </div>
@@ -27,26 +27,10 @@
   </div>
 
   <form id="form" novalidate hidden>
-    <section class="card" aria-labelledby="h-orgs">
-      <h2 id="h-orgs">Who the request goes to</h2>
-      <p class="hint">Tick one or both.</p>
-      <div class="orgs">
-        <div class="org" data-org="uc">
-          <label class="org-head"><input type="checkbox" id="org_uc" name="org_uc"><span id="uc_heading">University of Canterbury</span></label>
-          <div class="org-body">
-            <div id="uc_requests" class="requests"></div>
-            <p class="version"><span id="uc_version"></span><button type="button" class="linklike" data-letter="uc">Read the full letter</button></p>
-          </div>
-        </div>
-        <div class="org" data-org="tc">
-          <label class="org-head"><input type="checkbox" id="org_tc" name="org_tc"><span id="tc_heading">Teaching Council of Aotearoa New Zealand</span></label>
-          <div class="org-body">
-            <div id="tc_requests" class="requests"></div>
-            <p class="version"><span id="tc_version"></span><button type="button" class="linklike" data-letter="tc">Read the full letter</button></p>
-          </div>
-        </div>
-      </div>
-      <p class="error" id="err-org" role="alert" hidden></p>
+    <section class="card" aria-labelledby="h-req">
+      <h2 id="h-req">What we are asking UC and the Teaching Council</h2>
+      <div id="summary" class="requests"></div>
+      <p class="version"><span id="version"></span><button type="button" class="linklike" data-modal="letter">Read the full letter</button></p>
     </section>
 
     <section class="card" aria-labelledby="h-you">
@@ -100,7 +84,7 @@
     </section>
 
     <section class="card">
-      <label class="check" for="consent"><input type="checkbox" id="consent" name="consent" aria-describedby="err-consent"><span>I have read the <button type="button" class="linklike inline" data-modal="privacy">privacy notice</button> and agree that my details and signature may be sent to the organisation(s) I ticked.</span></label>
+      <label class="check" for="consent"><input type="checkbox" id="consent" name="consent" aria-describedby="err-consent"><span>I have read the <button type="button" class="linklike inline" data-modal="privacy">privacy notice</button> and agree that my details and signature may be sent to the University of Canterbury and the Teaching Council.</span></label>
       <p class="error" id="err-consent" hidden></p>
       <div class="hp" aria-hidden="true"><label for="website">Website</label><input id="website" name="website" type="text" tabindex="-1" autocomplete="off"></div>
       <button type="submit" class="btn primary big" id="submit">Submit</button>

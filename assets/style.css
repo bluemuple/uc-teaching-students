@@ -69,10 +69,10 @@ input:focus-visible,select:focus-visible,textarea:focus-visible,button:focus-vis
 .org-head input{width:26px;height:26px;flex:0 0 26px;margin:1px 0 0;accent-color:var(--accent);cursor:pointer}
 .org-body{padding-left:38px}
 @media(max-width:400px){.org-body{padding-left:0}}
-.org ol,.org ul{margin:8px 0 0;padding-left:22px}
-.org li{margin:4px 0}
-.org p{margin:8px 0 0}
-.org .version{color:var(--muted);font-size:.875rem;margin:8px 0 0;display:flex;flex-wrap:wrap;gap:0 14px;align-items:center}
+.requests ol,.requests ul{margin:8px 0 0;padding-left:22px}
+.requests li{margin:6px 0}
+.requests p{margin:8px 0 0}
+.version{color:var(--muted);font-size:.875rem;margin:8px 0 0;display:flex;flex-wrap:wrap;gap:0 14px;align-items:center}
 .counter{color:var(--muted);font-size:.85rem;text-align:right;margin:4px 0 0}
 .hp{position:absolute;left:-10000px;top:auto;width:1px;height:1px;overflow:hidden}
 .comments-link{text-align:center;margin:6px 0 0}
