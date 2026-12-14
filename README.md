@@ -35,6 +35,8 @@ prints the letter with the names and signatures from `report.html` (the same PDF
   The page asks for a name once; that name is shown beside the section and in the history.
 * Everyone's page follows the others within a few seconds (it asks the database for the
   current state every 3 seconds): new text, who edited it, and who is editing right now.
+* Each section has a comment button under the pencil, and "Add a comment" beside the editor's
+  name. Comments need a name too (asked once) and close together with editing.
 * Every change is kept. **History** shows what changed, the whole letter at that point,
   and can restore any earlier version.
 * The sign-up page, the organiser page and the report always use the current text, so

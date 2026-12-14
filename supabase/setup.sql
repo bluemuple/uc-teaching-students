@@ -29,14 +29,14 @@ begin
   if to_regclass('private.admin_auth') is null then
     select string_agg(x, ', ') into v_taken from (
       select 'table public.' || t as x
-        from unnest(array['signatures','signature_images','content','letter','settings','history','letter_blocks','letter_edits','letter_presence']) as t
+        from unnest(array['signatures','signature_images','content','letter','settings','history','letter_blocks','letter_edits','letter_presence','letter_notes']) as t
        where to_regclass('public.' || t) is not null
       union all
       select distinct 'function ' || n.nspname || '.' || p.proname
         from pg_proc p join pg_namespace n on n.oid = p.pronamespace
        where (n.nspname = 'public' and p.proname in ('public_state','submit_signature','admin_overview','admin_save_intro',
                 'admin_save_letter','admin_save_settings','admin_delete_field_values','admin_set_comment','admin_report',
-                'wiki_state','wiki_save','wiki_history','wiki_edit','wiki_restore'))
+                'wiki_state','wiki_save','wiki_history','wiki_edit','wiki_restore','wiki_note','wiki_notes'))
           or (n.nspname = 'private' and p.proname in ('setting','field_mode','squish','nz_label','nz_date','nz_long_date',
                 'nz_wall','deadline','require_admin','pick_option','record_history','letter_counts',
                 'wiki_is_open','split_blocks','block_label','sync_letter','rebuild_blocks','wiki_guard'))
@@ -201,6 +201,18 @@ create table if not exists public.letter_presence (
   seen_at  timestamptz not null default now()
 );
 
+-- Comments on a block of the letter (shared editing page). "about" keeps the
+-- name of whoever had last edited the block when the comment was written.
+create table if not exists public.letter_notes (
+  id       bigint generated always as identity primary key,
+  at       timestamptz not null default now(),
+  block_id bigint not null,
+  name     text not null,
+  body     text not null,
+  about    text
+);
+create index if not exists letter_notes_block_idx on public.letter_notes (block_id, id);
+
 -- Lock everything down. No policies = nobody reaches the tables directly;
 -- all access goes through the functions below.
 alter table public.signatures       enable row level security;
@@ -212,12 +224,13 @@ alter table public.history          enable row level security;
 alter table public.letter_blocks    enable row level security;
 alter table public.letter_edits     enable row level security;
 alter table public.letter_presence  enable row level security;
+alter table public.letter_notes     enable row level security;
 revoke all on table public.signatures, public.signature_images, public.content,
                     public.letter, public.settings, public.history
   from anon, authenticated;
-revoke all on table public.letter_blocks, public.letter_edits, public.letter_presence from anon, authenticated;
+revoke all on table public.letter_blocks, public.letter_edits, public.letter_presence, public.letter_notes from anon, authenticated;
 revoke all on sequence public.signatures_id_seq, public.history_id_seq,
-                       public.letter_blocks_id_seq, public.letter_edits_id_seq from anon, authenticated;
+                       public.letter_blocks_id_seq, public.letter_edits_id_seq, public.letter_notes_id_seq from anon, authenticated;
 
 
 -- ---------------------------------------------------------------------
@@ -678,6 +691,7 @@ begin
   select coalesce(jsonb_agg(jsonb_build_object(
            'id', b.id, 'rev', b.rev, 'body', b.body, 'by', b.edited_by,
            'at', case when b.edited_at is null then null else floor(extract(epoch from b.edited_at)) end,
+           'notes', (select count(*) from public.letter_notes ln where ln.block_id = b.id),
            'editing', (select coalesce(jsonb_agg(distinct pr.name), '[]'::jsonb)
                          from public.letter_presence pr
                         where pr.block_id = b.id and pr.client <> v_client
@@ -800,6 +814,40 @@ begin
   values (v_name, 'restore', 'Restored the version of ' || private.nz_label(e.at), v_cur, v_after, v_after);
   return jsonb_build_object('ok', true, 'changed', true);
 end $$;
+
+
+-- A comment on one block. p = { block_id, name, body }
+-- Errors: closed, name, gone, note, full, busy
+create or replace function public.wiki_note(p jsonb) returns jsonb
+language plpgsql security definer set search_path = public, pg_temp as $$
+declare v_name text; v_id bigint; v_body text; v_by text; n int;
+begin
+  if not private.wiki_is_open() then raise exception 'closed'; end if;
+  v_name := private.squish(p->>'name');
+  if v_name = '' or length(v_name) > 40 then raise exception 'name'; end if;
+  if coalesce(p->>'block_id', '') !~ '^\d{1,15}$' then raise exception 'gone'; end if;
+  v_id := (p->>'block_id')::bigint;
+  select edited_by into v_by from public.letter_blocks where id = v_id;
+  if not found then raise exception 'gone'; end if;
+  v_body := btrim(regexp_replace(replace(coalesce(p->>'body', ''), E'\r', ''), E'\n{3,}', E'\n\n', 'g'), E' \t\n');
+  if v_body = '' or length(v_body) > 600 then raise exception 'note'; end if;
+  select count(*) into n from public.letter_notes;
+  if n >= 2000 then raise exception 'full'; end if;
+  select count(*) into n from public.letter_notes where at > now() - interval '1 minute';
+  if n >= 30 then raise exception 'busy'; end if;
+  insert into public.letter_notes (block_id, name, body, about) values (v_id, v_name, v_body, v_by);
+  return jsonb_build_object('ok', true);
+end $$;
+
+-- The comments on one block, oldest first.
+create or replace function public.wiki_notes(p_block bigint) returns jsonb
+language sql stable security definer set search_path = public, pg_temp as $$
+  select coalesce(jsonb_agg(jsonb_build_object(
+           'id', id, 'name', name, 'body', body, 'about', about,
+           'at', floor(extract(epoch from at)), 'when', private.nz_label(at)) order by id), '[]'::jsonb)
+    from public.letter_notes
+   where block_id = p_block;
+$$;
 
 
 -- ---------------------------------------------------------------------
@@ -1128,6 +1176,8 @@ revoke all on function public.wiki_save(jsonb)                                  
 revoke all on function public.wiki_history()                                        from public;
 revoke all on function public.wiki_edit(bigint)                                     from public;
 revoke all on function public.wiki_restore(jsonb)                                   from public;
+revoke all on function public.wiki_note(jsonb)                                      from public;
+revoke all on function public.wiki_notes(bigint)                                    from public;
 
 grant execute on function public.public_state()                                        to anon, authenticated, service_role;
 grant execute on function public.submit_signature(jsonb)                               to anon, authenticated, service_role;
@@ -1143,6 +1193,8 @@ grant execute on function public.wiki_save(jsonb)                               
 grant execute on function public.wiki_history()                                        to anon, authenticated, service_role;
 grant execute on function public.wiki_edit(bigint)                                     to anon, authenticated, service_role;
 grant execute on function public.wiki_restore(jsonb)                                   to anon, authenticated, service_role;
+grant execute on function public.wiki_note(jsonb)                                      to anon, authenticated, service_role;
+grant execute on function public.wiki_notes(bigint)                                    to anon, authenticated, service_role;
 
 -- make the API notice the new functions straight away
 notify pgrst, 'reload schema';

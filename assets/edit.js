@@ -16,6 +16,8 @@
   var H = null;          // history dialog: { list, block, details }
   var PENCIL = '<svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true" focusable="false"><path fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" d="M4 20h4L19 9l-4-4L4 16v4zM13.5 6.5l4 4"/></svg>';
 
+  var BUBBLE = '<svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true" focusable="false"><path fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" d="M4 5h16v11H10l-5 4v-4H4z"/></svg>';
+
   var MSG = {
     closed: 'Editing has just closed, so this change can no longer be saved. Copy your text if you want to keep it.',
     placeholder: 'Please keep {DATE} and {N} in this section. They are replaced by the date and the number of signatures.',
@@ -78,7 +80,12 @@
   function makeBlock(b) {
     var el = document.createElement('section');
     el.className = 'wb'; el.setAttribute('data-id', b.id);
-    el.innerHTML = '<div class="wb-view"><div class="wb-body letter"></div><button type="button" class="wb-edit">' + PENCIL + '</button></div><button type="button" class="wb-meta"></button>';
+    el.innerHTML = '<div class="wb-view"><div class="wb-body letter"></div><div class="wb-tools">' +
+      '<button type="button" class="wb-edit">' + PENCIL + '</button>' +
+      '<button type="button" class="wb-note" aria-expanded="false" hidden>' + BUBBLE + '<span class="wb-note-n" hidden></span></button></div></div>' +
+      '<div class="wb-meta"><span class="wb-who"></span><button type="button" class="linklike wb-cbtn" hidden>Add a comment</button>' +
+      '<span class="wb-live" hidden></span><button type="button" class="linklike wb-hist">History</button></div>' +
+      '<div class="wb-thread" hidden></div>';
     return el;
   }
 
@@ -99,14 +106,25 @@
     }
     var who = b.by ? 'Edited by <strong>' + esc(b.by) + '</strong> · ' + esc(ago(b.at)) : 'Original text';
     var others = b.editing || [];
-    var live = others.length ? '<span class="wb-live">' + esc(others.join(', ')) + (others.length === 1 ? ' is' : ' are') + ' editing now</span>' : '';
-    var html = '<span class="wb-who">' + who + '</span>' + live + '<span class="wb-h">History</span>';
-    var meta = $('.wb-meta', el);
-    if (meta._html !== html) {
-      meta._html = html; meta.innerHTML = html;
-      meta.setAttribute('aria-label', (b.by ? 'Edited by ' + b.by + ', ' + ago(b.at) : 'Original text') + (others.length ? '. ' + others.join(', ') + ' editing now' : '') + '. Open the history of this section');
+    var live = others.length ? others.join(', ') + (others.length === 1 ? ' is' : ' are') + ' editing now' : '';
+    // comments: a database that has not been upgraded yet sends no "notes", then the buttons stay hidden
+    var hasNotes = typeof b.notes === 'number', n = hasNotes ? b.notes : 0;
+    var msig = [who, live, n, hasNotes, S.open, b.body].join('|');
+    if (el._meta !== msig) {
+      el._meta = msig;
+      $('.wb-who', el).innerHTML = who;
+      var lv = $('.wb-live', el); lv.textContent = live; lv.hidden = !live;
+      var nb = $('.wb-note', el), badge = $('.wb-note-n', el);
+      nb.hidden = !hasNotes;
+      badge.textContent = n ? String(n) : ''; badge.hidden = !n;
+      nb.setAttribute('aria-label', (n ? plural(n, 'comment') : 'No comments yet') + ' on this section: ' + labelOf(b.body) + '. Show or hide the comments');
+      var cb = $('.wb-cbtn', el);
+      cb.hidden = !hasNotes || !S.open;
+      cb.setAttribute('aria-label', 'Add a comment' + (b.by ? ' on the edit by ' + b.by : '') + ': ' + labelOf(b.body));
+      $('.wb-hist', el).setAttribute('aria-label', 'History of this section: ' + labelOf(b.body));
     }
     $('.wb-edit', el).hidden = !S.open;
+    if (el._thread && el._thread.open) syncThread(el, b);
   }
 
   function renderMe() { $('#me').hidden = !name; $('#me-name').textContent = name; }
@@ -152,7 +170,7 @@
       var p = openModal('Your name',
         (warn ? '<p class="error">' + esc(warn) + '</p>' : '') +
         '<div class="field" style="margin-top:0"><label for="wk-name">Name</label><input type="text" id="wk-name" maxlength="40" autocomplete="name" autocapitalize="words"></div>' +
-        '<p class="hint">Your name is shown on this page beside the sections you edit and in the history, where anyone with the link can see it. You will only be asked once on this device.</p>',
+        '<p class="hint">Your name is shown on this page beside your edits and comments and in the history, where anyone with the link can see it. You will only be asked once on this device.</p>',
         [{ label: 'Continue', value: 'ok', primary: true }, { label: 'Cancel', value: 'cancel' }]);
       var input = $('#wk-name'); input.value = name;
       setTimeout(function () { try { input.focus(); input.select(); } catch (e) {} }, 40);
@@ -252,7 +270,7 @@
       closeEditor();
       if (r && r.changed === false) { toast('No changes to save.'); return; }
       flash(el);
-      celebrate();
+      celebrate(e.id);
     }).catch(function (err) {
       e.busy = false; setBusy(false);
       var m = String((err && err.message) || '');
@@ -267,6 +285,98 @@
         if (m === 'closed') setBusy(true);
         showWarn(esc(MSG[m] || 'Sorry, your change could not be saved. Your text is still here. Please try again.'));
       }
+    });
+  }
+
+  // ---- comments on a section ---------------------------------------------------
+  function drawNoteForm(el) {
+    var f = $('.th-form', el), id = el.getAttribute('data-id'), want = S.open ? 'open' : 'closed';
+    if (f._mode === want) return;
+    f._mode = want;
+    f.innerHTML = S.open
+      ? '<label class="sr-only" for="th-ta-' + id + '">Your comment</label>' +
+        '<textarea id="th-ta-' + id + '" class="th-ta" maxlength="600" rows="2" placeholder="Write a comment on this section or its latest edit"></textarea>' +
+        '<div class="actions"><button type="button" class="btn primary th-post">Post comment</button><button type="button" class="btn th-close">Close</button></div>'
+      : '<p class="hint">Comments are closed.</p><div class="actions"><button type="button" class="btn th-close">Close</button></div>';
+  }
+
+  function loadNotes(el) {
+    var t = el._thread, id = Number(el.getAttribute('data-id'));
+    if (!t || t.loading) return;
+    t.loading = true;
+    rpc('wiki_notes', { p_block: id }).then(function (list) {
+      list = list || [];
+      t.loading = false; t.loaded = true; t.n = list.length;
+      $('.th-list-wrap', el).innerHTML = list.length ? '<ol class="th-list">' + list.map(function (c) {
+        return '<li><p class="th-head"><strong>' + esc(c.name) + '</strong> · ' + esc(ago(c.at)) + (c.about ? ' · on the edit by ' + esc(c.about) : '') + '</p>' +
+          '<p class="th-body">' + esc(c.body) + '</p></li>';
+      }).join('') + '</ol>' : '<p class="hint">No comments yet.</p>';
+    }).catch(function () {
+      t.loading = false;
+      if (!t.loaded) $('.th-list-wrap', el).innerHTML = '<p class="error">Could not load the comments. Please try again.</p>';
+    });
+  }
+
+  // called on every refresh while the comments of a block are open
+  function syncThread(el, b) {
+    drawNoteForm(el);
+    if (typeof b.notes === 'number' && b.notes !== el._thread.n && !el._thread.loading) loadNotes(el);
+  }
+
+  function openThread(id, focus) {
+    var el = els[id];
+    if (!el || !S) return;
+    var box = $('.wb-thread', el);
+    if (!el._thread) {
+      el._thread = { open: false, n: -1, loading: false, loaded: false };
+      box.innerHTML = '<h3 class="th-title">Comments</h3><div class="th-list-wrap"><p class="hint">Loading…</p></div><div class="th-form"></div>';
+    }
+    el._thread.open = true; box.hidden = false;
+    $('.wb-note', el).setAttribute('aria-expanded', 'true');
+    drawNoteForm(el);
+    loadNotes(el);
+    if (focus) {
+      var ta = $('.th-ta', el);
+      if (ta) { try { ta.focus({ preventScroll: true }); } catch (e) { ta.focus(); } }
+      try { box.scrollIntoView({ block: 'nearest', behavior: 'smooth' }); } catch (e) {}
+    }
+  }
+  function closeThread(el) {
+    if (el._thread) el._thread.open = false;
+    $('.wb-thread', el).hidden = true;
+    $('.wb-note', el).setAttribute('aria-expanded', 'false');
+  }
+  function toggleThread(id) {
+    var el = els[id];
+    if (!el) return;
+    if (el._thread && el._thread.open) closeThread(el); else openThread(id, false);
+  }
+  // "Add a comment" beside the editor's name: the name is asked first (once), as for editing
+  function addComment(id) { ensureName().then(function (has) { if (has) openThread(id, true); }); }
+
+  function postNote(el) {
+    var id = Number(el.getAttribute('data-id')), ta = $('.th-ta', el), btn = $('.th-post', el);
+    if (!ta || !btn || btn.disabled) return;
+    var body = ta.value.replace(/^\s+|\s+$/g, '');
+    if (!body) { toast('Please write your comment first.', true); ta.focus(); return; }
+    ensureName().then(function (has) {
+      if (!has) return;
+      btn.disabled = true;
+      return rpc('wiki_note', { p: { block_id: id, name: name, body: body } }).then(function () {
+        btn.disabled = false; ta.value = '';
+        if (el._thread) el._thread.n = -1;
+        loadNotes(el); tick();
+        toast('Comment added. Thank you, ' + name + '.');
+      }).catch(function (err) {
+        btn.disabled = false;
+        var m = String((err && err.message) || '');
+        if (m === 'name') return ensureName(true).then(function (ok) { if (ok) postNote(el); });
+        toast(m === 'closed' ? 'Comments are closed.'
+          : m === 'gone' ? 'This section was removed, so the comment could not be added.'
+          : m === 'note' ? 'Please keep the comment under 600 characters.'
+          : m === 'network' ? 'Could not reach the server. Your comment is still in the box. Please try again.'
+          : (MSG[m] || 'Sorry, the comment could not be added. Please try again.'), true);
+      });
     });
   }
 
@@ -298,14 +408,17 @@
     requestAnimationFrame(frame);
   }
 
-  function celebrate() {
+  function celebrate(blockId) {
     var prevFocus = document.activeElement;
+    var bb = blockById(blockId), canNote = !!bb && typeof bb.notes === 'number';
     var o = document.createElement('div');
     o.className = 'celebrate'; o.setAttribute('role', 'dialog'); o.setAttribute('aria-modal', 'true'); o.setAttribute('aria-labelledby', 'cel-title');
     o.innerHTML = '<canvas class="cel-canvas" aria-hidden="true"></canvas><div class="cel-card"><div class="cel-emoji" aria-hidden="true">🎉</div>' +
       '<h2 id="cel-title">Thank you, ' + esc(name) + '!</h2>' +
       '<p>Your contribution is saved. It is already part of the letter and of the PDF that will be sent. Ngā mihi nui.</p>' +
-      '<div class="actions"><button type="button" class="btn primary" id="cel-ok">Keep editing</button><a class="btn" href="index.html">Sign the letter</a></div></div>';
+      '<div class="actions"><button type="button" class="btn primary" id="cel-ok">Keep editing</button>' +
+      (canNote ? '<button type="button" class="btn" id="cel-note">Add a comment on your edit</button>' : '') +
+      '<a class="btn" href="index.html">Sign the letter</a></div></div>';
     document.body.appendChild(o);
     function close() {
       document.removeEventListener('keydown', onKey);
@@ -323,6 +436,7 @@
     document.addEventListener('keydown', onKey);
     o.addEventListener('click', function (ev) { if (ev.target === o || ev.target.classList.contains('cel-canvas')) close(); });
     $('#cel-ok', o).addEventListener('click', close);
+    if (canNote) $('#cel-note', o).addEventListener('click', function () { close(); openThread(blockId, true); });
     $('#cel-ok', o).focus();
     confetti($('.cel-canvas', o));
   }
@@ -432,7 +546,11 @@
     var t = ev.target, b;
     if (!t || !t.closest) return;
     if ((b = t.closest('.wb-edit'))) startEdit(Number(b.closest('.wb').getAttribute('data-id')));
-    else if ((b = t.closest('.wb-meta'))) openHistory(Number(b.closest('.wb').getAttribute('data-id')));
+    else if ((b = t.closest('.wb-hist'))) openHistory(Number(b.closest('.wb').getAttribute('data-id')));
+    else if ((b = t.closest('.wb-note'))) toggleThread(Number(b.closest('.wb').getAttribute('data-id')));
+    else if ((b = t.closest('.wb-cbtn'))) addComment(Number(b.closest('.wb').getAttribute('data-id')));
+    else if ((b = t.closest('.th-post'))) postNote(b.closest('.wb'));
+    else if ((b = t.closest('.th-close'))) closeThread(b.closest('.wb'));
     else if (t.closest('.wk-save')) save();
     else if (t.closest('.wk-cancel')) cancelEdit();
     else if ((b = t.closest('.hi-head'))) toggleHist(b.closest('.hi'));
@@ -442,6 +560,10 @@
     else if (t.closest('[data-hall]')) { if (H) { H.block = null; drawHistory(); } }
   });
   $('#open-history').addEventListener('click', function () { openHistory(null); });
+  document.addEventListener('keydown', function (ev) {
+    var t = ev.target;
+    if (ev.key === 'Enter' && (ev.metaKey || ev.ctrlKey) && t && t.classList && t.classList.contains('th-ta')) { ev.preventDefault(); postNote(t.closest('.wb')); }
+  });
   $('#me-change').addEventListener('click', function () { ensureName(true); });
   document.addEventListener('visibilitychange', function () { if (!document.hidden) tick(); });
   window.addEventListener('beforeunload', function (ev) { if (dirty()) { ev.preventDefault(); ev.returnValue = ''; } });

@@ -177,7 +177,7 @@
       '<p><strong>Who receives it:</strong> ' + esc(receives) + '</p>' +
       comments +
       '<p><strong>Changes to the letter:</strong> students can improve the wording of the full letter on the shared editing page until signatures close, and the organiser checks the final text before sending it. Your signature applies only to the version of the requests you signed. If the requests are changed, you will be asked to sign again before your name is sent.</p>' +
-      '<p><strong>If you edit the letter:</strong> the name you type on the editing page is shown there beside your change and in its history. That is separate from signing.</p>' +
+      '<p><strong>If you edit the letter:</strong> the name you type on the editing page is shown there beside your changes and comments and in its history. That is separate from signing.</p>' +
       '<p><strong>Where it is kept:</strong> in a private database that only the organiser can open. It will be deleted by ' + esc(C.DELETE_BY) + '.</p>' +
       '<p><strong>Your choices:</strong> signing is voluntary. You can ask to see, correct or remove your entry at any time by contacting the organiser. Entries removed before the letter is sent will not appear in it.</p>';
   }
