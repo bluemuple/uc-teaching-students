@@ -1,0 +1,112 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="robots" content="noindex, nofollow">
+<title>Organiser admin — UC teaching students' request</title>
+<link rel="stylesheet" href="assets/style.css">
+</head>
+<body>
+<header class="top">
+  <div class="wrap">
+    <h1>Organiser admin</h1>
+    <p class="hint">UC teaching students' request — private page. <a href="index.html">Open the public page</a></p>
+  </div>
+</header>
+
+<main class="wrap">
+  <section id="login" class="card">
+    <h2>Log in</h2>
+    <form id="login-form">
+      <div class="field">
+        <label for="secret">Admin secret</label>
+        <input type="password" id="secret" autocomplete="current-password">
+      </div>
+      <p class="error" id="login-err" role="alert" hidden></p>
+      <div class="actions"><button class="btn primary" type="submit">Log in</button></div>
+    </form>
+    <p class="hint">This is the secret you set in STEP 1 of <code>supabase/setup.sql</code>. It is checked by the database, never stored in this site.</p>
+  </section>
+
+  <div id="admin" hidden>
+    <nav class="admin-nav" aria-label="Sections">
+      <a href="#sec-wording">1 · Wording</a>
+      <a href="#sec-fields">2 · Fields</a>
+      <a href="#sec-comments">3 · Comments</a>
+      <a href="#sec-reports">4 · Reports</a>
+      <button type="button" class="linklike" id="logout">Log out</button>
+    </nav>
+
+    <section class="card" id="sec-wording">
+      <h2>1. Wording and versions</h2>
+      <p class="hint">Plain text only. Blank lines separate paragraphs; lines starting with “1.” or “- ” become lists. Anything else, including HTML, is shown exactly as typed.</p>
+      <details class="panel" open>
+        <summary>Title and introduction</summary>
+        <div class="field"><label for="w-title">Title</label><input id="w-title" type="text" maxlength="200"></div>
+        <div class="field"><label for="w-intro">Introduction</label><textarea id="w-intro" rows="6"></textarea></div>
+        <div class="preview"><div class="preview-label">Preview</div><h3 id="pv-title"></h3><div id="pv-intro"></div></div>
+        <div class="actions"><button type="button" class="btn primary" id="save-intro">Save</button></div>
+      </details>
+      <div id="org-panels"></div>
+    </section>
+
+    <section class="card" id="sec-fields">
+      <h2>2. Form fields</h2>
+      <p class="hint">Full name and the signature are always required. A field set to Off disappears from the form, the privacy notice and the reports.</p>
+      <div class="tbl-wrap"><table class="modes" id="modes"></table></div>
+      <div class="field">
+        <label for="f-deadline">Closing time (NZ time)</label>
+        <div class="row"><input type="datetime-local" id="f-deadline" step="60"><button type="button" class="btn" id="f-deadline-clear">No closing time</button></div>
+        <p class="hint" id="f-deadline-now"></p>
+      </div>
+      <div class="field">
+        <label for="f-senddate">Sending date (shown on the thank-you screen and as the date on the letters)</label>
+        <input type="text" id="f-senddate" maxlength="100" placeholder="e.g. Thursday 18 December 2026">
+        <p class="hint">Leave blank to say “shortly” on the thank-you screen and to date the letters with the day you print them.</p>
+      </div>
+      <div class="actions"><button type="button" class="btn primary" id="save-fields">Save</button></div>
+    </section>
+
+    <section class="card" id="sec-comments">
+      <h2>3. Comments</h2>
+      <fieldset class="radios">
+        <legend>Comments on the public page</legend>
+        <label class="check"><input type="radio" name="cm" value="off"><span>Off</span></label>
+        <label class="check"><input type="radio" name="cm" value="approve"><span>On, publish after my approval</span></label>
+        <label class="check"><input type="radio" name="cm" value="immediate"><span>On, publish immediately</span></label>
+      </fieldset>
+      <fieldset class="radios">
+        <legend>Include approved comments in the PDF reports</legend>
+        <label class="check"><input type="radio" name="cr" value="yes"><span>Yes</span></label>
+        <label class="check"><input type="radio" name="cr" value="no"><span>No</span></label>
+      </fieldset>
+      <div class="actions"><button type="button" class="btn primary" id="save-comments">Save</button></div>
+      <h3>Comments received (<span id="c-count">0</span>)</h3>
+      <p class="hint">Names are visible only here. Delete removes the text from the database for good.</p>
+      <ul class="c-list" id="c-list"></ul>
+    </section>
+
+    <section class="card" id="sec-reports">
+      <h2>4. Reports</h2>
+      <div id="r-summary"></div>
+      <div class="actions">
+        <a class="btn primary" href="report.html?org=uc" target="_blank" rel="noopener">Report for the University of Canterbury</a>
+        <a class="btn primary" href="report.html?org=tc" target="_blank" rel="noopener">Report for the Teaching Council</a>
+      </div>
+      <p class="hint">Each report opens in a new tab and reuses this login. In the browser’s print dialog choose “Save as PDF”, A4, and untick headers and footers.</p>
+      <p id="r-table" class="hint"></p>
+      <h3>Recent changes</h3>
+      <ul class="hist" id="hist"></ul>
+    </section>
+  </div>
+</main>
+
+<footer class="wrap"><p>This page is organised by UC students. It is not an official page of the University of Canterbury or the Teaching Council of Aotearoa New Zealand.</p></footer>
+<div id="toast" class="toast" role="status" aria-live="polite"></div>
+
+<script src="assets/config.js"></script>
+<script src="assets/common.js"></script>
+<script src="assets/admin.js"></script>
+</body>
+</html>

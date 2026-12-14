@@ -1,0 +1,136 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>A request from UC teaching students about teacher registration</title>
+<meta name="description" content="UC teaching students' collective request about teacher registration. Read the requests and add your signature.">
+<link rel="stylesheet" href="assets/style.css">
+</head>
+<body>
+<header class="top">
+  <div class="wrap">
+    <h1 id="title">A request from UC teaching students about teacher registration</h1>
+    <div class="intro" id="intro"></div>
+    <p class="pill" aria-live="polite"><strong id="count">–</strong> <span id="count-word">students have signed</span></p>
+  </div>
+</header>
+
+<main class="wrap">
+  <div id="setup-note" class="card" hidden>
+    <h2>Not connected yet</h2>
+    <p>This page is not connected to its database yet. The organiser needs to fill in <code>assets/config.js</code>.</p>
+  </div>
+  <div id="load-error" class="card" hidden>
+    <h2>Could not load the page</h2>
+    <p>Please check your connection and reload. If it keeps happening, contact the organiser.</p>
+  </div>
+
+  <form id="form" novalidate hidden>
+    <section class="card" aria-labelledby="h-orgs">
+      <h2 id="h-orgs">Who the request goes to</h2>
+      <p class="hint">Tick one or both.</p>
+      <div class="orgs">
+        <div class="org" data-org="uc">
+          <label class="org-head"><input type="checkbox" id="org_uc" name="org_uc"><span id="uc_heading">University of Canterbury</span></label>
+          <div class="org-body">
+            <div id="uc_requests" class="requests"></div>
+            <p class="version"><span id="uc_version"></span><button type="button" class="linklike" data-letter="uc">Read the full letter</button></p>
+          </div>
+        </div>
+        <div class="org" data-org="tc">
+          <label class="org-head"><input type="checkbox" id="org_tc" name="org_tc"><span id="tc_heading">Teaching Council of Aotearoa New Zealand</span></label>
+          <div class="org-body">
+            <div id="tc_requests" class="requests"></div>
+            <p class="version"><span id="tc_version"></span><button type="button" class="linklike" data-letter="tc">Read the full letter</button></p>
+          </div>
+        </div>
+      </div>
+      <p class="error" id="err-org" role="alert" hidden></p>
+    </section>
+
+    <section class="card" aria-labelledby="h-you">
+      <h2 id="h-you">About you</h2>
+      <div class="field">
+        <label for="name">Full name <span class="req">Required</span></label>
+        <input id="name" name="name" type="text" autocomplete="name" autocapitalize="words" maxlength="100" aria-describedby="err-name">
+        <p class="error" id="err-name" hidden></p>
+      </div>
+      <div class="field" data-field="programme">
+        <label for="programme">Programme <span class="req">Required</span></label>
+        <select id="programme" name="programme" aria-describedby="err-programme"><option value="">Select…</option></select>
+        <p class="error" id="err-programme" hidden></p>
+      </div>
+      <div class="field" data-field="endorsement">
+        <label for="endorsement">Endorsement <span class="req">Required</span></label>
+        <select id="endorsement" name="endorsement" aria-describedby="err-endorsement"><option value="">Select…</option></select>
+        <p class="error" id="err-endorsement" hidden></p>
+      </div>
+      <div class="field" data-field="position">
+        <label for="position">Teaching position for 2027 <span class="req">Optional</span></label>
+        <select id="position" name="position" aria-describedby="err-position"><option value="">Select…</option></select>
+        <p class="error" id="err-position" hidden></p>
+      </div>
+      <div class="field" data-field="email" hidden>
+        <label for="email">UC email <span class="req">Optional</span></label>
+        <input id="email" name="email" type="email" inputmode="email" autocomplete="email" autocapitalize="none" spellcheck="false" placeholder="yourname@uclive.ac.nz" aria-describedby="hint-email err-email">
+        <p class="hint" id="hint-email">Your @uclive.ac.nz address.</p>
+        <p class="error" id="err-email" hidden></p>
+      </div>
+      <div class="field" data-field="visa" hidden>
+        <label class="check" for="visa"><input type="checkbox" id="visa" name="visa" aria-describedby="hint-visa"><span>My visa application depends on my registration.<small class="hint" id="hint-visa">Reported only as a total, never next to your name.</small></span></label>
+      </div>
+    </section>
+
+    <section class="card" data-field="comment" hidden>
+      <label for="comment" class="label-h">Add a comment (optional)</label>
+      <p class="hint" id="hint-comment">Shown without your name. Please keep it respectful and do not name individual staff.</p>
+      <div class="field">
+        <textarea id="comment" name="comment" maxlength="300" rows="3" aria-describedby="hint-comment err-comment"></textarea>
+        <p class="counter"><span id="comment-count">0</span>/300</p>
+        <p class="error" id="err-comment" hidden></p>
+      </div>
+    </section>
+
+    <section class="card" aria-labelledby="h-sign">
+      <h2 id="h-sign">Your signature <span class="req">Required</span></h2>
+      <p class="hint">Sign with your finger, a pen or the mouse.</p>
+      <div id="signpad" style="margin-top:12px"></div>
+      <p class="error" id="err-signature" role="alert" hidden></p>
+    </section>
+
+    <section class="card">
+      <label class="check" for="consent"><input type="checkbox" id="consent" name="consent" aria-describedby="err-consent"><span>I have read the <button type="button" class="linklike inline" data-modal="privacy">privacy notice</button> and agree that my details and signature may be sent to the organisation(s) I ticked.</span></label>
+      <p class="error" id="err-consent" hidden></p>
+      <div class="hp" aria-hidden="true"><label for="website">Website</label><input id="website" name="website" type="text" tabindex="-1" autocomplete="off"></div>
+      <button type="submit" class="btn primary big" id="submit">Submit</button>
+      <p class="error" id="err-form" role="alert" hidden></p>
+      <p class="hint" id="deadline-note"></p>
+    </section>
+  </form>
+
+  <section id="thanks" class="card" hidden tabindex="-1">
+    <h2>Thank you</h2>
+    <p id="thanks-text"></p>
+    <div class="actions"><button type="button" class="btn" id="share">Share this page</button></div>
+    <p class="hint" id="share-msg" aria-live="polite"></p>
+  </section>
+
+  <section id="closed" class="card" hidden>
+    <h2>Signatures are now closed. Thank you.</h2>
+  </section>
+
+  <p class="comments-link" id="comments-link-wrap" hidden><button type="button" class="linklike" data-modal="comments">Read comments (<span id="ccount">0</span>)</button></p>
+</main>
+
+<footer class="wrap">
+  <p>This page is organised by UC students. It is not an official page of the University of Canterbury or the Teaching Council of Aotearoa New Zealand.</p>
+  <p><button type="button" class="linklike" data-modal="privacy">Privacy notice</button></p>
+</footer>
+
+<script src="assets/config.js"></script>
+<script src="assets/common.js"></script>
+<script src="assets/signpad.js"></script>
+<script src="assets/index.js"></script>
+</body>
+</html>
